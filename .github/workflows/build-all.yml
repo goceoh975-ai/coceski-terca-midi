@@ -70,6 +70,14 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
@@ -84,23 +92,20 @@ jobs:
         run: |
           npm run build
           test -f dist/index.html
-          ls -la dist
 
-      - name: Sync Android project (Capacitor webDir=dist / native)
+      - name: Set Android SDK path in android/local.properties
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "sdk.dir=$SDK_DIR" > android/local.properties
+
+      - name: Sync Android project (Capacitor webDir=dist)
         shell: bash
         run: |
           set -e
-          if [ -f "capacitor.config.ts" ] || [ -f "capacitor.config.json" ] || [ -f "capacitor.config.js" ]; then
-            node -e "const fs=require('fs');for(const f of ['capacitor.config.ts','capacitor.config.js','capacitor.config.json']){if(!fs.existsSync(f))continue;let s=fs.readFileSync(f,'utf8');if(f.endsWith('.json')){const j=JSON.parse(s);j.webDir='dist';fs.writeFileSync(f,JSON.stringify(j,null,2));}else{s=s.replace(/webDir\s*:\s*['\"][^'\"]*['\"]/g,\"webDir: 'dist'\");fs.writeFileSync(f,s,'utf8');}}"
-            if [ -d "node_modules/@capacitor/cli" ] && [ -d "node_modules/@capacitor/android" ]; then
-              npx --no-install cap sync android
-            elif [ -f "scripts/prepare-native.mjs" ]; then
-              node scripts/prepare-native.mjs --skip-build
-            else
-              rm -rf android/app/src/main/assets/public
-              mkdir -p android/app/src/main/assets/public
-              cp -r dist/* android/app/src/main/assets/public/
-            fi
+          node -e "const fs=require('fs');for(const f of ['capacitor.config.ts','capacitor.config.js','capacitor.config.json']){if(!fs.existsSync(f))continue;let s=fs.readFileSync(f,'utf8');if(f.endsWith('.json')){const j=JSON.parse(s);j.webDir='dist';fs.writeFileSync(f,JSON.stringify(j,null,2));}else{s=s.replace(/webDir\s*:\s*['\"][^'\"]*['\"]/g,\"webDir: 'dist'\");fs.writeFileSync(f,s,'utf8');}}"
+          if [ -d "node_modules/@capacitor/cli" ] && [ -d "node_modules/@capacitor/android" ]; then
+            npx --no-install cap sync android
           elif [ -f "scripts/prepare-native.mjs" ]; then
             node scripts/prepare-native.mjs --skip-build
           else
@@ -108,13 +113,9 @@ jobs:
             mkdir -p android/app/src/main/assets/public
             cp -r dist/* android/app/src/main/assets/public/
           fi
-
-      - name: Accept Android SDK licenses
-        shell: bash
-        run: |
-          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-          fi
+          mkdir -p android/app/src/main/res/mipmap-xxxhdpi android/app/src/main/res/mipmap-xhdpi
+          if [ -f "public/pwa-512x512.png" ]; then cp public/pwa-512x512.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png; fi
+          if [ -f "public/pwa-192x192.png" ]; then cp public/pwa-192x192.png android/app/src/main/res/mipmap-xhdpi/ic_launcher.png; fi
 
       - name: Build Android .APK
         shell: bash
@@ -122,9 +123,9 @@ jobs:
           cd android
           if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon
+            ./gradlew assembleDebug --stacktrace --no-daemon
           else
-            gradle assembleDebug --no-daemon
+            gradle assembleDebug --stacktrace --no-daemon
           fi
 
       - name: Upload Android .APK
