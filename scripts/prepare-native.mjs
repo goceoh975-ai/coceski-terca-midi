@@ -9,15 +9,19 @@ const distDir = path.join(rootDir, 'dist');
 const androidPublicDir = path.join(rootDir, 'android/app/src/main/assets/public');
 const androidResDir = path.join(rootDir, 'android/app/src/main/res');
 
-console.log('[prepare-native] Building Vite app with relative paths (./)...');
-execSync('npx vite build', {
-  cwd: rootDir,
-  stdio: 'inherit',
-  env: {
-    ...process.env,
-    VITE_NATIVE_BUILD: 'true',
-  },
-});
+const skipBuild = process.argv.includes('--skip-build') && fs.existsSync(path.join(distDir, 'index.html'));
+
+if (!skipBuild) {
+  console.log('[prepare-native] Building Vite app with relative paths (./)...');
+  execSync('npx vite build', {
+    cwd: rootDir,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      VITE_NATIVE_BUILD: 'true',
+    },
+  });
+}
 
 const distIndexPath = path.join(distDir, 'index.html');
 if (fs.existsSync(distIndexPath)) {

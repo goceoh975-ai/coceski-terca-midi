@@ -78,21 +78,42 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Build web app
+      - name: Build web app (dist/)
         env:
           VITE_NATIVE_BUILD: 'true'
-        run: npm run build
+        run: |
+          npm run build
+          test -f dist/index.html
+          ls -la dist
 
-      - name: Sync Android project (Capacitor / native)
+      - name: Sync Android project (Capacitor webDir=dist / native)
         shell: bash
         run: |
+          set -e
           if [ -f "capacitor.config.ts" ] || [ -f "capacitor.config.json" ] || [ -f "capacitor.config.js" ]; then
-            npx cap sync android
+            node -e "const fs=require('fs');for(const f of ['capacitor.config.ts','capacitor.config.js','capacitor.config.json']){if(!fs.existsSync(f))continue;let s=fs.readFileSync(f,'utf8');if(f.endsWith('.json')){const j=JSON.parse(s);j.webDir='dist';fs.writeFileSync(f,JSON.stringify(j,null,2));}else{s=s.replace(/webDir\s*:\s*['\"][^'\"]*['\"]/g,\"webDir: 'dist'\");fs.writeFileSync(f,s,'utf8');}}"
+            if [ -d "node_modules/@capacitor/cli" ] && [ -d "node_modules/@capacitor/android" ]; then
+              npx --no-install cap sync android
+            elif [ -f "scripts/prepare-native.mjs" ]; then
+              node scripts/prepare-native.mjs --skip-build
+            else
+              rm -rf android/app/src/main/assets/public
+              mkdir -p android/app/src/main/assets/public
+              cp -r dist/* android/app/src/main/assets/public/
+            fi
           elif [ -f "scripts/prepare-native.mjs" ]; then
-            node scripts/prepare-native.mjs
+            node scripts/prepare-native.mjs --skip-build
           else
+            rm -rf android/app/src/main/assets/public
             mkdir -p android/app/src/main/assets/public
             cp -r dist/* android/app/src/main/assets/public/
+          fi
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
 
       - name: Build Android .APK
