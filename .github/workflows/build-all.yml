@@ -1,0 +1,108 @@
+name: Build Windows .EXE & Android .APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    name: Windows Desktop (.EXE)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build offline web bundle
+        run: npm run build:native
+
+      - name: Install Electron & electron-builder
+        run: npm install --no-save electron@^33.2.0 electron-builder@^25.1.8
+
+      - name: Package Windows Setup & Portable .EXE
+        run: npx electron-builder --config electron-builder.json --win nsis portable
+
+      - name: Upload Windows .EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coceski-TERCA-MIDI-Windows-EXE
+          path: |
+            release/windows/*.exe
+
+  build-android-apk:
+    name: Android App (.APK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build offline bundle & sync Android assets
+        run: npm run build:native
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Android .APK
+        run: gradle -p android assembleDebug
+
+      - name: Rename output APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk android/Coceski-TERCA-MIDI.apk
+
+      - name: Upload Android .APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coceski-TERCA-MIDI-Android-APK
+          path: android/Coceski-TERCA-MIDI.apk
+
+  release:
+    name: Publish GitHub Release
+    needs: [ build-windows-exe, build-android-apk ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows .EXE
+        uses: actions/download-artifact@v4
+        with:
+          name: Coceski-TERCA-MIDI-Windows-EXE
+          path: artifacts/windows
+
+      - name: Download Android .APK
+        uses: actions/download-artifact@v4
+        with:
+          name: Coceski-TERCA-MIDI-Android-APK
+          path: artifacts/android
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/windows/*.exe
+            artifacts/android/*.apk
