@@ -17,11 +17,12 @@ export async function downloadWindowsElectronZip(appUrl: string): Promise<void> 
     main: 'electron/main.cjs',
     scripts: {
       start: 'electron .',
-      'dist:win': 'electron-builder --win nsis portable',
+      'dist:win': 'electron-builder --win portable nsis --publish=never',
     },
     build: {
       appId: 'com.coceski.tercamidi',
       productName: 'Coceski TERCA MIDI',
+      publish: null,
       directories: {
         output: 'dist-win',
       },

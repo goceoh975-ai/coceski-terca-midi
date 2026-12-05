@@ -39,7 +39,7 @@ if %errorlevel% neq 0 (
 
 echo.
 echo [4/4] Kompajliranje na Setup .EXE i Portable .EXE...
-call npx electron-builder --config electron-builder.json --win nsis portable
+call npx electron-builder --config electron-builder.json --win portable nsis --publish=never
 if %errorlevel% neq 0 (
   echo [GRESKA] Build ne uspea.
   pause

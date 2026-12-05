@@ -30,14 +30,16 @@ jobs:
 
       - name: Package Windows .EXE
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if (-not (Test-Path "node_modules/electron-builder")) {
             npm install --no-save --legacy-peer-deps electron@^33.2.0 electron-builder@^25.1.8
           }
           if (Test-Path "electron-builder.json") {
-            npx electron-builder --config electron-builder.json --win nsis portable
+            npx electron-builder --config electron-builder.json --win portable nsis --publish=never
           } else {
-            npx electron-builder --win
+            npx electron-builder --win portable nsis --publish=never
           }
 
       - name: Upload Windows .EXE
@@ -110,28 +112,3 @@ jobs:
           name: Coceski-TERCA-MIDI-Android-APK
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-  release:
-    name: Publish GitHub Release
-    needs: [ build-windows, build-android ]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download Windows .EXE
-        uses: actions/download-artifact@v5
-        with:
-          name: Coceski-TERCA-MIDI-Windows-EXE
-          path: artifacts/windows
-
-      - name: Download Android .APK
-        uses: actions/download-artifact@v5
-        with:
-          name: Coceski-TERCA-MIDI-Android-APK
-          path: artifacts/android
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/windows/*.exe
-            artifacts/android/*.apk

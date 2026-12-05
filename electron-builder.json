@@ -1,6 +1,7 @@
 {
   "appId": "com.coceski.tercamidi",
   "productName": "Coceski TERCA MIDI",
+  "publish": null,
   "directories": {
     "output": "release/windows"
   },
