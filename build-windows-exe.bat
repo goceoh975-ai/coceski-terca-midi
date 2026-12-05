@@ -12,7 +12,7 @@ if %errorlevel% neq 0 (
 )
 
 echo [1/4] Instalacija na zavisnosti...
-call npm install
+call npm install --legacy-peer-deps
 if %errorlevel% neq 0 (
   echo [GRESKA] npm install ne uspea.
   pause
@@ -30,7 +30,7 @@ if %errorlevel% neq 0 (
 
 echo.
 echo [3/4] Instalacija na Electron i electron-builder...
-call npm install --no-save electron@^33.2.0 electron-builder@^25.1.8
+call npm install --no-save --legacy-peer-deps electron@^33.2.0 electron-builder@^25.1.8
 if %errorlevel% neq 0 (
   echo [GRESKA] Instalacijata na Electron ne uspea.
   pause

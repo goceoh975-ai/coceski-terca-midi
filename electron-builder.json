@@ -20,7 +20,7 @@
     "main": "electron/main.cjs"
   },
   "win": {
-    "icon": "electron/icon.ico",
+    "icon": "public/pwa-512x512.png",
     "target": [
       {
         "target": "nsis",

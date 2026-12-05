@@ -172,11 +172,11 @@ Za direktno startuvanje bez build, mozete da kliknete i na "run-desktop.bat".
   zip.file('README-WINDOWS.txt', readme);
 
   try {
-    const icoRes = await fetch('/favicon.ico');
-    if (icoRes.ok) {
-      const icoBuf = await icoRes.arrayBuffer();
-      zip.file('electron/icon.ico', icoBuf);
-      (packageJson.build.win as Record<string, unknown>).icon = 'electron/icon.ico';
+    const pngRes = await fetch('/pwa-512x512.png');
+    if (pngRes.ok) {
+      const pngBuf = await pngRes.arrayBuffer();
+      zip.file('electron/icon.png', pngBuf);
+      (packageJson.build.win as Record<string, unknown>).icon = 'electron/icon.png';
       zip.file('package.json', JSON.stringify(packageJson, null, 2));
     }
   } catch {
