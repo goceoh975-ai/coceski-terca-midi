@@ -32,6 +32,8 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -45,34 +47,128 @@ public class MainActivity extends AppCompatActivity {
     private MidiInputPort activeInputPort = null;
     private int selectedInputId = -1;
     private int selectedOutputId = -1;
+    private final Object midiOutLock = new Object();
+    private final ConcurrentLinkedQueue<int[]> incomingMidiQueue = new ConcurrentLinkedQueue<>();
+    private final AtomicBoolean midiDrainScheduled = new AtomicBoolean(false);
+
+    private void drainIncomingMidiQueue() {
+        midiDrainScheduled.set(false);
+        if (webView == null) {
+            incomingMidiQueue.clear();
+            return;
+        }
+        StringBuilder sb = new StringBuilder("[");
+        int count = 0;
+        int[] item;
+        while (count < 128 && (item = incomingMidiQueue.poll()) != null) {
+            if (count > 0) sb.append(',');
+            sb.append('[').append(item[0]).append(',').append(item[1]).append(',').append(item[2]).append(']');
+            count++;
+        }
+        sb.append(']');
+
+        if (count > 0) {
+            final String payload = sb.toString();
+            webView.evaluateJavascript(
+                "window.__onAndroidMidiBatch && window.__onAndroidMidiBatch(" + payload + ");",
+                null
+            );
+        }
+
+        if (!incomingMidiQueue.isEmpty() && midiDrainScheduled.compareAndSet(false, true)) {
+            mainHandler.post(this::drainIncomingMidiQueue);
+        }
+    }
 
     private final MidiReceiver midiReceiver = new MidiReceiver() {
+        private int runningStatus = 0;
+        private boolean inSysEx = false;
+
         @Override
         public void onSend(byte[] msg, int offset, int count, long timestamp) {
             int i = 0;
+            boolean enqueued = false;
+
             while (i < count) {
-                int status = msg[offset + i] & 0xFF;
-                if (status >= 0xF0) {
+                int b = msg[offset + i] & 0xFF;
+
+                // System Real-Time (Clock 0xF8, Active Sensing 0xFE, etc.): ignore without breaking running status
+                if (b >= 0xF8) {
                     i++;
                     continue;
                 }
-                int cmd = status & 0xF0;
-                int msgLen = (cmd == 0xC0 || cmd == 0xD0) ? 2 : 3;
-                if (i + msgLen > count) break;
 
-                final int s = status;
-                final int d1 = msg[offset + i + 1] & 0xFF;
-                final int d2 = msgLen > 2 ? (msg[offset + i + 2] & 0xFF) : 0;
-
-                mainHandler.post(() -> {
-                    if (webView != null) {
-                        webView.evaluateJavascript(
-                            "window.__onAndroidMidi && window.__onAndroidMidi(" + s + "," + d1 + "," + d2 + ");",
-                            null
-                        );
+                // SysEx handling (0xF0 ... 0xF7): discard
+                if (b == 0xF0) {
+                    inSysEx = true;
+                    runningStatus = 0;
+                    i++;
+                    continue;
+                }
+                if (b == 0xF7) {
+                    inSysEx = false;
+                    runningStatus = 0;
+                    i++;
+                    continue;
+                }
+                if (b >= 0xF1 && b <= 0xF6) {
+                    inSysEx = false;
+                    runningStatus = 0;
+                    if (b == 0xF1 || b == 0xF3) {
+                        i += 2;
+                    } else if (b == 0xF2) {
+                        i += 3;
+                    } else {
+                        i++;
                     }
-                });
-                i += msgLen;
+                    continue;
+                }
+                if (inSysEx) {
+                    i++;
+                    continue;
+                }
+
+                if ((b & 0x80) != 0) {
+                    runningStatus = b;
+                    i++;
+                }
+
+                if (runningStatus < 0x80 || runningStatus >= 0xF0) {
+                    i++;
+                    continue;
+                }
+
+                int cmd = runningStatus & 0xF0;
+                int dataNeeded = (cmd == 0xC0 || cmd == 0xD0) ? 1 : 2;
+                if (i + dataNeeded > count) {
+                    break;
+                }
+
+                int d1 = msg[offset + i] & 0xFF;
+                if ((d1 & 0x80) != 0) {
+                    // Unexpected status byte in data slot; re-sync on next iteration
+                    continue;
+                }
+                int d2 = 0;
+                if (dataNeeded == 2) {
+                    d2 = msg[offset + i + 1] & 0xFF;
+                    if ((d2 & 0x80) != 0) {
+                        i++;
+                        continue;
+                    }
+                }
+                i += dataNeeded;
+
+                // Strictly keep ONLY Note ON (0x90), Note OFF (0x80), and CC 64 Sustain (0xB0, d1=64)
+                boolean keep = (cmd == 0x90) || (cmd == 0x80) || (cmd == 0xB0 && d1 == 64);
+                if (keep) {
+                    incomingMidiQueue.offer(new int[]{runningStatus, d1, d2});
+                    enqueued = true;
+                }
+            }
+
+            if (enqueued && midiDrainScheduled.compareAndSet(false, true)) {
+                mainHandler.post(this::drainIncomingMidiQueue);
             }
         }
     };
@@ -156,6 +252,12 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
     private void notifyDevicesChanged() {
         mainHandler.post(() -> {
             if (webView != null) {
@@ -176,12 +278,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void closeInputPort() {
-        if (activeInputPort != null) {
-            try {
-                activeInputPort.close();
-            } catch (IOException ignored) {
+        synchronized (midiOutLock) {
+            if (activeInputPort != null) {
+                try {
+                    activeInputPort.close();
+                } catch (IOException ignored) {
+                }
+                activeInputPort = null;
             }
-            activeInputPort = null;
         }
     }
 
@@ -272,7 +376,9 @@ public class MainActivity extends AppCompatActivity {
                     if (device != null) {
                         openedDevices.put(id, device);
                         if (selectedOutputId == id) {
-                            activeInputPort = device.openInputPort(0);
+                            synchronized (midiOutLock) {
+                                activeInputPort = device.openInputPort(0);
+                            }
                         }
                     }
                 }, mainHandler);
@@ -282,17 +388,19 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void sendMidi(int status, int d1, int d2) {
-            if (activeInputPort == null) return;
-            try {
-                int cmd = status & 0xF0;
-                byte[] buffer;
-                if (cmd == 0xC0 || cmd == 0xD0) {
-                    buffer = new byte[]{(byte) status, (byte) d1};
-                } else {
-                    buffer = new byte[]{(byte) status, (byte) d1, (byte) d2};
+            synchronized (midiOutLock) {
+                if (activeInputPort == null) return;
+                try {
+                    int cmd = status & 0xF0;
+                    byte[] buffer;
+                    if (cmd == 0xC0 || cmd == 0xD0) {
+                        buffer = new byte[]{(byte) status, (byte) d1};
+                    } else {
+                        buffer = new byte[]{(byte) status, (byte) d1, (byte) d2};
+                    }
+                    activeInputPort.send(buffer, 0, buffer.length);
+                } catch (IOException ignored) {
                 }
-                activeInputPort.send(buffer, 0, buffer.length);
-            } catch (IOException ignored) {
             }
         }
     }

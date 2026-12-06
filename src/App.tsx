@@ -92,6 +92,7 @@ declare global {
   interface Window {
     AndroidMidi?: AndroidMidiBridgeApi;
     __onAndroidMidi?: (status: number, d1: number, d2: number) => void;
+    __onAndroidMidiBatch?: (batch: [number, number, number][]) => void;
     __onAndroidMidiDevices?: () => void;
   }
 }
@@ -308,6 +309,9 @@ export default function App() {
   const webMidiOutputsRef = useRef<MIDIOutput[]>([]);
   const activeNoteMapRef = useRef<Map<number, ActiveNoteEntry>>(new Map());
   const harmonyRefCountRef = useRef<Map<string, number>>(new Map());
+  const harmonyOnAtRef = useRef<Map<string, number>>(new Map());
+  const midiRxQueueRef = useRef<[number, number, number][]>([]);
+  const midiRxDrainingRef = useRef<boolean>(false);
   const logCounterRef = useRef<number>(0);
   const synthRef = useRef<SynthContextState | null>(null);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -556,6 +560,7 @@ export default function App() {
         const count = harmonyRefCountRef.current.get(refKey) ?? 0;
         if (count <= 1) {
           harmonyRefCountRef.current.delete(refKey);
+          harmonyOnAtRef.current.delete(refKey);
           stoppedHarmonies.push(h);
           const stillHeldAsOrigOnSameCh =
             harmCh === settingsRef.current.midiChannel && activeNoteMapRef.current.has(h);
@@ -575,6 +580,34 @@ export default function App() {
     },
     [sendRawMidi, syncActiveHarmonyDisplay, synthNoteOff]
   );
+
+  const releaseHeldHarmoniesOnSustainUp = useCallback(() => {
+    if (harmonyRefCountRef.current.size === 0 && harmonyOnAtRef.current.size === 0) return;
+
+    const entries = Array.from(harmonyRefCountRef.current.keys());
+    harmonyOnAtRef.current.forEach((_, refKey) => {
+      if (!harmonyRefCountRef.current.has(refKey)) entries.push(refKey);
+    });
+
+    entries.forEach((refKey) => {
+      const [chStr, noteStr] = refKey.split(':');
+      const harmCh = Number(chStr);
+      const h = Number(noteStr);
+      if (Number.isFinite(harmCh) && Number.isFinite(h)) {
+        sendRawMidi([128 + harmCh, h, 0]);
+        synthNoteOff(h, true);
+      }
+      harmonyRefCountRef.current.delete(refKey);
+      harmonyOnAtRef.current.delete(refKey);
+    });
+
+    activeNoteMapRef.current.forEach((entry) => {
+      entry.harmonies = [];
+    });
+
+    syncActiveHarmonyDisplay();
+    appendLog('CC 64 = 0 → All held tercia notes OFF', 'sys');
+  }, [appendLog, sendRawMidi, syncActiveHarmonyDisplay, synthNoteOff]);
 
   const handleNoteOn = useCallback(
     (midi: number, velocity: number, source: 'midi' | 'screen') => {
@@ -615,6 +648,7 @@ export default function App() {
         const refKey = `${harmCh}:${h}`;
         const prevCount = harmonyRefCountRef.current.get(refKey) ?? 0;
         harmonyRefCountRef.current.set(refKey, prevCount + 1);
+        harmonyOnAtRef.current.set(refKey, Date.now());
         sendRawMidi([144 + harmCh, h, harmVel]);
       });
 
@@ -664,6 +698,7 @@ export default function App() {
 
   const handleIncomingMidiData = useCallback(
     (status: number, d1: number, d2: number) => {
+      // Ignore System Common / Real-Time (MIDI Clock 0xF8, Active Sensing 0xFE, SysEx, etc.)
       if (status >= 0xf0) return;
 
       const cmd = status & 0xf0;
@@ -674,33 +709,157 @@ export default function App() {
       if (cfg.harmonyChannel !== cfg.midiChannel && inCh === cfg.harmonyChannel) return;
       if (filterMidiChannelRef.current && inCh !== cfg.midiChannel) return;
 
+      // Only process Note ON (0x90), Note OFF (0x80), and CC 64 Sustain (0xB0 with d1 === 64).
+      // Ignore Aftertouch (0xA0, 0xD0), Pitch Bend (0xE0), Program Change (0xC0), and other CCs.
       if (cmd === 0x90 && d2 > 0) {
         handleNoteOn(d1, d2, 'midi');
       } else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) {
         handleNoteOff(d1, 'midi');
-      } else if (cmd === 0xb0) {
+      } else if (cmd === 0xb0 && d1 === 64) {
         if (midiThruRef.current) {
-          sendRawMidi([0xb0 | cfg.midiChannel, d1, d2]);
-        }
-        if (
-          (d1 === 1 || d1 === 11 || d1 === 64 || d1 === 123) &&
-          (!midiThruRef.current || cfg.harmonyChannel !== cfg.midiChannel)
-        ) {
-          sendRawMidi([0xb0 | cfg.harmonyChannel, d1, d2]);
-        }
-        appendLog(`CH${inCh + 1} CC ${d1} = ${d2}`, 'in');
-      } else if (cmd === 0xe0) {
-        if (midiThruRef.current) {
-          sendRawMidi([0xe0 | cfg.midiChannel, d1, d2]);
+          sendRawMidi([0xb0 | cfg.midiChannel, 64, d2]);
         }
         if (!midiThruRef.current || cfg.harmonyChannel !== cfg.midiChannel) {
-          sendRawMidi([0xe0 | cfg.harmonyChannel, d1, d2]);
+          sendRawMidi([0xb0 | cfg.harmonyChannel, 64, d2]);
         }
-        appendLog(`CH${inCh + 1} Pitch Bend`, 'in');
+        if (d2 === 0) {
+          releaseHeldHarmoniesOnSustainUp();
+        }
+        appendLog(`CH${inCh + 1} CC 64 = ${d2}`, 'in');
       }
     },
-    [appendLog, handleNoteOff, handleNoteOn, sendRawMidi]
+    [appendLog, handleNoteOff, handleNoteOn, releaseHeldHarmoniesOnSustainUp, sendRawMidi]
   );
+
+  const drainMidiQueue = useCallback(() => {
+    if (midiRxDrainingRef.current) return;
+    midiRxDrainingRef.current = true;
+    try {
+      while (midiRxQueueRef.current.length > 0) {
+        const msg = midiRxQueueRef.current.shift();
+        if (msg) {
+          handleIncomingMidiData(msg[0], msg[1], msg[2]);
+        }
+      }
+    } finally {
+      midiRxDrainingRef.current = false;
+    }
+  }, [handleIncomingMidiData]);
+
+  const enqueueMidiMessage = useCallback(
+    (status: number, d1: number, d2: number) => {
+      if (status >= 0xf0) return;
+      const cmd = status & 0xf0;
+      const keep = cmd === 0x90 || cmd === 0x80 || (cmd === 0xb0 && d1 === 64);
+      if (!keep) return;
+
+      midiRxQueueRef.current.push([status, d1, d2]);
+      drainMidiQueue();
+    },
+    [drainMidiQueue]
+  );
+
+  const enqueueMidiBatch = useCallback(
+    (batch: [number, number, number][]) => {
+      if (!Array.isArray(batch) || batch.length === 0) return;
+      for (let i = 0; i < batch.length; i++) {
+        const msg = batch[i];
+        if (!Array.isArray(msg) || msg.length < 2) continue;
+        const status = msg[0] ?? 0;
+        if (status >= 0xf0) continue;
+        const d1 = msg[1] ?? 0;
+        const d2 = msg[2] ?? 0;
+        const cmd = status & 0xf0;
+        if (cmd === 0x90 || cmd === 0x80 || (cmd === 0xb0 && d1 === 64)) {
+          midiRxQueueRef.current.push([status, d1, d2]);
+        }
+      }
+      drainMidiQueue();
+    },
+    [drainMidiQueue]
+  );
+
+  // 4-second Watchdog: auto-send Note OFF if any tercia note stays ON > 4 seconds without Note OFF
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const expired: { refKey: string; harmCh: number; h: number }[] = [];
+
+      harmonyOnAtRef.current.forEach((startedAt, refKey) => {
+        if (now - startedAt > 4000) {
+          const [chStr, noteStr] = refKey.split(':');
+          const harmCh = Number(chStr);
+          const h = Number(noteStr);
+          if (Number.isFinite(harmCh) && Number.isFinite(h)) {
+            expired.push({ refKey, harmCh, h });
+          } else {
+            harmonyOnAtRef.current.delete(refKey);
+          }
+        }
+      });
+
+      if (expired.length === 0) return;
+
+      expired.forEach(({ refKey, harmCh, h }) => {
+        harmonyOnAtRef.current.delete(refKey);
+        harmonyRefCountRef.current.delete(refKey);
+        sendRawMidi([128 + harmCh, h, 0]);
+        synthNoteOff(h, true);
+        activeNoteMapRef.current.forEach((entry) => {
+          if (entry.harmChannel === harmCh && entry.harmonies.includes(h)) {
+            entry.harmonies = entry.harmonies.filter((n) => n !== h);
+          }
+        });
+        appendLog(`Watchdog OFF ${formatMidiNote(h)} (CH${harmCh + 1})`, 'sys');
+      });
+
+      syncActiveHarmonyDisplay();
+    }, 400);
+
+    return () => clearInterval(timer);
+  }, [appendLog, sendRawMidi, syncActiveHarmonyDisplay, synthNoteOff]);
+
+  // Keep Screen Awake while app is open (Screen Wake Lock API)
+  useEffect(() => {
+    let active = true;
+    let sentinel: { release: () => Promise<void> } | null = null;
+
+    const requestWakeLock = async () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      try {
+        const navWithWakeLock = navigator as unknown as {
+          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+        };
+        if (navWithWakeLock.wakeLock && !sentinel) {
+          sentinel = await navWithWakeLock.wakeLock.request('screen');
+        }
+      } catch {
+        // Ignore if browser/iframe restricts Wake Lock prior to user gesture
+      }
+    };
+
+    const handleVisibilityOrGesture = () => {
+      if (document.visibilityState === 'visible') {
+        void requestWakeLock();
+      } else {
+        sentinel = null;
+      }
+    };
+
+    void requestWakeLock();
+    document.addEventListener('visibilitychange', handleVisibilityOrGesture);
+    window.addEventListener('pointerdown', handleVisibilityOrGesture, { passive: true });
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', handleVisibilityOrGesture);
+      window.removeEventListener('pointerdown', handleVisibilityOrGesture);
+      if (sentinel) {
+        void sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+    };
+  }, []);
 
   const connectMidi = useCallback(async () => {
     const androidMidi = window.AndroidMidi;
@@ -750,7 +909,10 @@ export default function App() {
       };
 
       window.__onAndroidMidi = (status: number, d1: number, d2: number) => {
-        handleIncomingMidiData(status, d1, d2);
+        enqueueMidiMessage(status, d1, d2);
+      };
+      window.__onAndroidMidiBatch = (batch: [number, number, number][]) => {
+        enqueueMidiBatch(batch);
       };
       window.__onAndroidMidiDevices = refreshAndroid;
       syncPortsRef.current = refreshAndroid;
@@ -813,7 +975,7 @@ export default function App() {
             input.id === selectedInputRef.current
               ? (ev: MIDIMessageEvent) => {
                   if (!ev.data || ev.data.length < 2) return;
-                  handleIncomingMidiData(
+                  enqueueMidiMessage(
                     ev.data[0],
                     ev.data[1],
                     ev.data.length > 2 ? ev.data[2] : 0
@@ -837,7 +999,7 @@ export default function App() {
       setMidiMessage(tRef.current.msgWebMidiDenied);
       appendLog('MIDI permission denied', 'sys');
     }
-  }, [appendLog, handleIncomingMidiData]);
+  }, [appendLog, enqueueMidiBatch, enqueueMidiMessage]);
 
   useEffect(() => {
     void connectMidi();
@@ -853,6 +1015,7 @@ export default function App() {
         });
       }
       delete window.__onAndroidMidi;
+      delete window.__onAndroidMidiBatch;
       delete window.__onAndroidMidiDevices;
     };
   }, []);
@@ -957,14 +1120,18 @@ export default function App() {
   };
 
   const handlePanic = () => {
+    midiRxQueueRef.current = [];
     for (let ch = 0; ch < 16; ch++) {
+      sendRawMidi([176 + ch, 120, 0]);
       sendRawMidi([176 + ch, 123, 0]);
+      sendRawMidi([176 + ch, 64, 0]);
       for (let n = 0; n < 128; n++) {
         sendRawMidi([128 + ch, n, 0]);
       }
     }
     activeNoteMapRef.current.clear();
     harmonyRefCountRef.current.clear();
+    harmonyOnAtRef.current.clear();
     setHeldNotes([]);
     setActiveHarmonies([]);
     setLastPlayed(null);
@@ -981,7 +1148,7 @@ export default function App() {
       });
       s.voices.clear();
     }
-    appendLog('PANIC — All Notes Off', 'sys');
+    appendLog('PANIC — CC 120 + CC 123 All Sound/Notes Off', 'sys');
   };
 
   const openNewScaleCreator = () => {
@@ -1725,17 +1892,28 @@ export default function App() {
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setHarmonyOn((h) => !h)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-black border ${
-                harmonyOn
-                  ? 'bg-harmony/20 text-harmony-soft border-harmony/50'
-                  : 'bg-secondary text-foreground/60 border-light/10'
-              }`}
-            >
-              <Volume2 size={15} /> {harmonyOn ? t.harmonyOn : t.harmonyOff}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setHarmonyOn((h) => !h)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px] font-black border ${
+                  harmonyOn
+                    ? 'bg-harmony/20 text-harmony-soft border-harmony/50'
+                    : 'bg-secondary text-foreground/60 border-light/10'
+                }`}
+              >
+                <Volume2 size={15} /> {harmonyOn ? t.harmonyOn : t.harmonyOff}
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePanic}
+                title="PANIC (CC 120 + CC 123)"
+                className="inline-flex items-center gap-1 rounded-xl bg-destructive hover:bg-destructive-bright text-foreground px-3 py-2 text-[12px] font-black tracking-wide active:scale-[0.97]"
+              >
+                <TriangleAlert size={14} /> PANIC
+              </button>
+            </div>
           </div>
 
           <div className="mt-3 pt-3 border-t border-light/10 flex flex-wrap items-center justify-between gap-2">
