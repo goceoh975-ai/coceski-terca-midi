@@ -1,4 +1,4 @@
-import { KEY_NAMES, ScaleDef, derivePatternFromIntervals } from './utils/tercaEngine';
+import { KEY_NAMES, ScaleDef, derivePatternFromIntervals, saveCustomScales } from './utils/tercaEngine';
 
 export type PresetNoteKey = (typeof KEY_NAMES)[number];
 export type PresetIntervalsMap = Record<PresetNoteKey, number>;
@@ -28,8 +28,8 @@ export const BUILTIN_PRESETS: readonly BuiltInPreset[] = [
       'F#': 3,
       G: 4,
       'G#': 3,
-      A: 4,
-      'A#': 3,
+      A: 3,
+      'A#': 4,
       H: 3,
     },
   },
@@ -44,9 +44,9 @@ export const BUILTIN_PRESETS: readonly BuiltInPreset[] = [
       E: 3,
       F: 3,
       'F#': 3,
-      G: 4,
+      G: 3,
       'G#': 4,
-      A: 3,
+      A: 4,
       'A#': 3,
       H: 3,
     },
@@ -63,9 +63,9 @@ export const BUILTIN_PRESETS: readonly BuiltInPreset[] = [
       F: -3,
       'F#': -3,
       G: -3,
-      'G#': -4,
-      A: -3,
-      'A#': -4,
+      'G#': -3,
+      A: -4,
+      'A#': -3,
       H: -4,
     },
   },
@@ -95,10 +95,59 @@ export function builtinPresetToScaleDef(
   };
 }
 
-const BUILTIN_OVERRIDES_KEY = 'coceski-terca-builtin-overrides-v1';
-const HIDDEN_BUILTINS_KEY = 'coceski-terca-hidden-builtins-v1';
+export function deduplicatePresetsByName(presets: ScaleDef[]): ScaleDef[] {
+  const nonEmpty = presets.filter((p) => typeof p.label === 'string' && p.label.trim().length > 0);
+  const byName = new Map<string, ScaleDef>();
+  nonEmpty.forEach((p) => {
+    const key = p.label.trim().toLowerCase();
+    if (!byName.has(key)) {
+      byName.set(key, p);
+    }
+  });
+  return Array.from(byName.values());
+}
+
+export function cleanDuplicates(customScales: ScaleDef[]): ScaleDef[] {
+  const builtinNames = new Set(BUILTIN_PRESETS.map((p) => p.name.trim().toLowerCase()));
+  const filtered = customScales.filter((p) => {
+    const name = typeof p.label === 'string' ? p.label.trim().toLowerCase() : '';
+    return name.length > 0 && !builtinNames.has(name);
+  });
+  const cleaned = deduplicatePresetsByName(filtered);
+  if (cleaned.length !== customScales.length) {
+    saveCustomScales(cleaned);
+  }
+  return cleaned;
+}
+
+const BUILTIN_OVERRIDES_KEY = 'coceski-terca-builtin-overrides-v3';
+const HIDDEN_BUILTINS_KEY = 'coceski-terca-hidden-builtins-v3';
+const PRESETS_RESET_MIGRATION_KEY = 'coceski-terca-presets-reset-v5';
+
+export function clearOldPresetStorageOnce(): void {
+  try {
+    if (localStorage.getItem(PRESETS_RESET_MIGRATION_KEY) === '1') return;
+    [
+      'coceski-terca-custom-scales-v1',
+      'coceski-terca-custom-scales-v2',
+      'coceski-terca-builtin-overrides-v1',
+      'coceski-terca-builtin-overrides-v2',
+      'coceski-terca-builtin-overrides-v3',
+      'coceski-terca-hidden-builtins-v1',
+      'coceski-terca-hidden-builtins-v2',
+      'coceski-terca-hidden-builtins-v3',
+      'coceski-terca-presets-reset-v4',
+    ].forEach((key) => {
+      localStorage.removeItem(key);
+    });
+    localStorage.setItem(PRESETS_RESET_MIGRATION_KEY, '1');
+  } catch {
+    // ignore
+  }
+}
 
 export function loadBuiltinOverrides(): Record<string, BuiltinPresetOverride> {
+  clearOldPresetStorageOnce();
   try {
     const raw = localStorage.getItem(BUILTIN_OVERRIDES_KEY);
     if (!raw) return {};
@@ -110,11 +159,12 @@ export function loadBuiltinOverrides(): Record<string, BuiltinPresetOverride> {
       const item = val as Record<string, unknown>;
       if (
         typeof item.label === 'string' &&
+        item.label.trim().length > 0 &&
         Array.isArray(item.intervals) &&
         item.intervals.length === 12 &&
         item.intervals.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= -12 && n <= 12)
       ) {
-        clean[k] = { label: item.label, intervals: item.intervals };
+        clean[k] = { label: item.label.trim(), intervals: item.intervals };
       }
     });
     return clean;
@@ -132,6 +182,7 @@ export function saveBuiltinOverrides(overrides: Record<string, BuiltinPresetOver
 }
 
 export function loadHiddenBuiltins(): string[] {
+  clearOldPresetStorageOnce();
   try {
     const raw = localStorage.getItem(HIDDEN_BUILTINS_KEY);
     if (!raw) return [];

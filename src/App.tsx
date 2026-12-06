@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   BookOpen,
-  Download,
   Keyboard,
   Minus,
   Music,
@@ -12,16 +11,12 @@ import {
   RotateCcw,
   Save,
   Settings,
-  Smartphone,
   Trash2,
   TriangleAlert,
   Volume2,
   X,
 } from 'lucide-react';
 import { KeyRound } from 'lucide-react';
-import { AndroidExportModal } from './components/AndroidExportModal';
-import { WindowsExportModal } from './components/WindowsExportModal';
-import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   LICENSE_TEXTS,
   LICENSE_WARNINGS,
@@ -32,6 +27,9 @@ import {
   BUILTIN_PRESETS,
   BuiltinPresetOverride,
   builtinPresetToScaleDef,
+  cleanDuplicates,
+  clearOldPresetStorageOnce,
+  deduplicatePresetsByName,
   loadBuiltinOverrides,
   loadHiddenBuiltins,
   presetToIntervalArray,
@@ -196,8 +194,6 @@ export default function App() {
   const [editOpen, setEditOpen] = useState<boolean>(false);
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [scaleCreatorOpen, setScaleCreatorOpen] = useState<boolean>(false);
-  const [windowsModalOpen, setWindowsModalOpen] = useState<boolean>(false);
-  const [androidModalOpen, setAndroidModalOpen] = useState<boolean>(false);
 
   const [page, setPage] = useState<number>(1);
   const [editPage, setEditPage] = useState<number>(1);
@@ -232,8 +228,6 @@ export default function App() {
   const [monitorLogs, setMonitorLogs] = useState<MonitorItem[]>([]);
   const [holdingSlot, setHoldingSlot] = useState<number | null>(null);
 
-  const { isInstallable, isInstalled, install } = usePWAInstall();
-
   const builtinScales = useMemo<ScaleDef[]>(
     () =>
       BUILTIN_PRESETS.filter((p) => !hiddenBuiltins.includes(p.id)).map((preset) =>
@@ -243,7 +237,7 @@ export default function App() {
   );
 
   const savedAllScales = useMemo(
-    () => [...DEFAULT_SCALES, ...builtinScales, ...customScales],
+    () => deduplicatePresetsByName([...DEFAULT_SCALES, ...builtinScales, ...customScales]),
     [builtinScales, customScales]
   );
 
@@ -1140,15 +1134,16 @@ export default function App() {
   }, [selectedOutputId, midiOutputs]);
 
   useEffect(() => {
+    clearOldPresetStorageOnce();
     setSavedSlots(loadSavedSlots());
-    const loadedScales = loadCustomScales();
-    setCustomScales(loadedScales);
+    const cleanedScales = cleanDuplicates(loadCustomScales());
+    setCustomScales(cleanedScales);
     const initialHidden = loadHiddenBuiltins();
     const firstBuiltin = BUILTIN_PRESETS.find((p) => !initialHidden.includes(p.id));
     if (firstBuiltin) {
       setScaleId(firstBuiltin.id);
-    } else if (loadedScales.length > 0) {
-      setScaleId(loadedScales[0].id);
+    } else if (cleanedScales.length > 0) {
+      setScaleId(cleanedScales[0].id);
     }
   }, []);
 
@@ -1368,9 +1363,59 @@ export default function App() {
       return;
     }
 
+    const matchingBuiltin = BUILTIN_PRESETS.find(
+      (p) => p.name.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (matchingBuiltin) {
+      const nextOverrides = {
+        ...builtinOverrides,
+        [matchingBuiltin.id]: { label: trimmed, intervals: cleanIntervals },
+      };
+      saveBuiltinOverrides(nextOverrides);
+      setBuiltinOverrides(nextOverrides);
+      if (hiddenBuiltins.includes(matchingBuiltin.id)) {
+        const nextHidden = hiddenBuiltins.filter((id) => id !== matchingBuiltin.id);
+        saveHiddenBuiltins(nextHidden);
+        setHiddenBuiltins(nextHidden);
+      }
+      setScaleId(matchingBuiltin.id);
+      setEditingScaleRecordId(null);
+      setScaleCreatorOpen(false);
+      if (intervalId === 'terca-dolna') setIntervalId('terca-gorna');
+      setStatusMsg(`${t.msgScaleUpdated}: „${trimmed}“`);
+      return;
+    }
+
+    const existingCustom = customScales.find(
+      (s) => s.label.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existingCustom) {
+      const next = cleanDuplicates(
+        customScales.map((s) =>
+          s.recordId === existingCustom.recordId
+            ? {
+                ...s,
+                label: trimmed,
+                pattern,
+                intervals: cleanIntervals,
+                note: t.correctionLabel,
+              }
+            : s
+        )
+      );
+      saveCustomScales(next);
+      setCustomScales(next);
+      setScaleId(existingCustom.id);
+      setEditingScaleRecordId(null);
+      setScaleCreatorOpen(false);
+      if (intervalId === 'terca-dolna') setIntervalId('terca-gorna');
+      setStatusMsg(`${t.msgScaleUpdated}: „${trimmed}“`);
+      return;
+    }
+
     const recordId = crypto.randomUUID();
     const newId = `custom-${recordId}`;
-    const next: ScaleDef[] = [
+    const next = cleanDuplicates([
       ...customScales,
       {
         id: newId,
@@ -1381,7 +1426,7 @@ export default function App() {
         custom: true,
         recordId,
       },
-    ];
+    ]);
     saveCustomScales(next);
     setCustomScales(next);
     setScaleId(newId);
@@ -1416,7 +1461,16 @@ export default function App() {
   const handleRestoreAllBuiltins = () => {
     saveHiddenBuiltins([]);
     setHiddenBuiltins([]);
-    if (!scaleId && BUILTIN_PRESETS.length > 0) {
+    saveBuiltinOverrides({});
+    setBuiltinOverrides({});
+    if (editingScaleRecordId) {
+      const preset = BUILTIN_PRESETS.find((p) => p.id === editingScaleRecordId);
+      if (preset) {
+        setNewScaleName(preset.name);
+        setNewScaleIntervals(presetToIntervalArray(preset.intervals));
+      }
+    }
+    if (!scaleId || !BUILTIN_PRESETS.some((p) => p.id === scaleId)) {
       setScaleId(BUILTIN_PRESETS[0].id);
     }
     setStatusMsg(t.msgPresetReset);
@@ -1517,7 +1571,7 @@ export default function App() {
         <div className="w-full max-w-[600px] rounded-3xl bg-card border border-light/15 p-5 sm:p-6 shadow-2xl">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <p className="text-[12px] tracking-[0.22em] text-foreground/60 font-bold">
-              COCESKI TERCA MIDI
+              COCESKI-TERCA-MIDI
             </p>
             <div
               role="group"
@@ -1609,12 +1663,12 @@ export default function App() {
       className="overflow-x-clip"
     >
       <div className="mx-auto max-w-[1050px] px-3 sm:px-4 pb-4">
-        <h1 className="sr-only">Coceski TERCA MIDI</h1>
+        <h1 className="sr-only">COCESKI-TERCA-MIDI</h1>
 
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-2 pt-3 pb-2 flex-wrap">
           <p className="text-[12px] tracking-[0.22em] text-foreground/55 font-bold">
-            COCESKI TERCA MIDI
+            COCESKI-TERCA-MIDI
           </p>
 
           <div className="flex items-center gap-2.5 sm:gap-3.5 flex-wrap justify-end">
@@ -1641,20 +1695,6 @@ export default function App() {
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setAndroidModalOpen(true)}
-              className="text-[12px] font-bold text-harmony hover:text-foreground inline-flex items-center gap-1"
-            >
-              <Smartphone size={14} /> Android .APK
-            </button>
-            <button
-              type="button"
-              onClick={() => setWindowsModalOpen(true)}
-              className="text-[12px] font-bold text-primary-bright hover:text-foreground inline-flex items-center gap-1"
-            >
-              <Download size={14} /> Windows .EXE
-            </button>
             <button
               type="button"
               onClick={() => setGuideOpen((o) => !o)}
@@ -1736,15 +1776,13 @@ export default function App() {
             </h2>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {hiddenBuiltins.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleRestoreAllBuiltins}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-secondary hover:bg-accent border border-light/15 px-3 py-2 text-[12px] font-black text-foreground/85"
-                >
-                  <RotateCcw size={14} /> {t.restoreBuiltins}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleRestoreAllBuiltins}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-secondary hover:bg-accent border border-light/15 px-3 py-2 text-[12px] font-black text-foreground/85"
+              >
+                <RotateCcw size={14} /> {t.restoreBuiltins}
+              </button>
               <button
                 type="button"
                 onClick={openNewScaleCreator}
@@ -1763,15 +1801,24 @@ export default function App() {
                 <p className="text-[14px] font-bold text-foreground/65">
                   {t.emptyScalesPrompt}
                 </p>
-                {!scaleCreatorOpen && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={openNewScaleCreator}
-                    className="inline-flex items-center gap-2 rounded-xl bg-harmony hover:bg-harmony-dark px-5 py-2.5 text-[14px] font-black text-foreground"
+                    onClick={handleRestoreAllBuiltins}
+                    className="inline-flex items-center gap-2 rounded-xl bg-secondary hover:bg-accent border border-light/15 px-4 py-2.5 text-[14px] font-black text-foreground"
                   >
-                    <Plus size={16} /> {t.createFirstScale}
+                    <RotateCcw size={16} /> {t.restoreBuiltins}
                   </button>
-                )}
+                  {!scaleCreatorOpen && (
+                    <button
+                      type="button"
+                      onClick={openNewScaleCreator}
+                      className="inline-flex items-center gap-2 rounded-xl bg-harmony hover:bg-harmony-dark px-5 py-2.5 text-[14px] font-black text-foreground"
+                    >
+                      <Plus size={16} /> {t.createFirstScale}
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
@@ -2834,26 +2881,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      {/* Windows .EXE & Install Modal */}
-      <WindowsExportModal
-        isOpen={windowsModalOpen}
-        isInstallable={isInstallable}
-        isInstalled={isInstalled}
-        lang={lang}
-        onInstallPWA={install}
-        onClose={() => setWindowsModalOpen(false)}
-      />
-
-      {/* Android .APK & Install Modal */}
-      <AndroidExportModal
-        isOpen={androidModalOpen}
-        isInstallable={isInstallable}
-        isInstalled={isInstalled}
-        lang={lang}
-        onInstallPWA={install}
-        onClose={() => setAndroidModalOpen(false)}
-      />
     </div>
   );
 }

@@ -13,7 +13,7 @@ function createWindow() {
     height: 920,
     minWidth: 880,
     minHeight: 680,
-    title: 'Coceski TERCA MIDI',
+    title: 'COCESKI-TERCA-MIDI',
     backgroundColor: '#151515',
     autoHideMenuBar: true,
     icon: iconPath,
