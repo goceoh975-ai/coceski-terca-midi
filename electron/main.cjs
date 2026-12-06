@@ -5,9 +5,16 @@ const fs = require('fs');
 const FALLBACK_URL = process.env.TERCA_APP_URL || 'https://pa5x-harmony-studio.lovable.app';
 
 function createWindow() {
+  const localPng = path.join(__dirname, 'icon.png');
+  const publicPng = path.join(__dirname, '../public/icon.png');
   const icoPath = path.join(__dirname, 'icon.ico');
-  const pngPath = path.join(__dirname, '../public/pwa-512x512.png');
-  const iconPath = fs.existsSync(icoPath) ? icoPath : fs.existsSync(pngPath) ? pngPath : undefined;
+  const iconPath = fs.existsSync(localPng)
+    ? localPng
+    : fs.existsSync(publicPng)
+    ? publicPng
+    : fs.existsSync(icoPath)
+    ? icoPath
+    : undefined;
   const win = new BrowserWindow({
     width: 1180,
     height: 920,

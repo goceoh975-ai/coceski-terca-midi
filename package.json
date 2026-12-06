@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Offline MIDI harmonizer for Korg Pa5X, USB MIDI keyboards and Kontakt 8",
   "main": "electron/main.cjs",
+  "icon": "public/icon.png",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",

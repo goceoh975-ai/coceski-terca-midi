@@ -27,6 +27,7 @@ const distIndexPath = path.join(distDir, 'index.html');
 if (fs.existsSync(distIndexPath)) {
   let html = fs.readFileSync(distIndexPath, 'utf8');
   html = html
+    .replace(/href="\/icon\.png"/g, 'href="./icon.png"')
     .replace(/href="\/icon\.svg"/g, 'href="./icon.svg"')
     .replace(/href="\/apple-touch-icon\.png"/g, 'href="./apple-touch-icon.png"');
   fs.writeFileSync(distIndexPath, html, 'utf8');

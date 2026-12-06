@@ -25,10 +25,10 @@ export default defineConfig(() => {
       !isNativeBuild &&
         VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['favicon.ico', 'icon.png', 'icon-192.png', 'icon-512.png', 'icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Coceski TERCA MIDI',
+          name: 'COCESKI-TERCA-MIDI',
           short_name: 'TERCA MIDI',
           description: 'Offline MIDI хармонизер со терци, сопствени скали, интервали и пресети за Korg Pa5X, USB MIDI клавијатури и loopMIDI.',
           theme_color: '#151515',
@@ -38,13 +38,13 @@ export default defineConfig(() => {
           scope: '/',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/icon-192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/icon-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',

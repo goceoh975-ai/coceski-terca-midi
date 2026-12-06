@@ -21,6 +21,7 @@ import {
   LICENSE_TEXTS,
   LICENSE_WARNINGS,
   activateLicenseCode,
+  deactivateLicense,
   loadSavedLicense,
 } from './license';
 import {
@@ -154,6 +155,8 @@ export default function App() {
   const [licensedCode, setLicensedCode] = useState<string | null>(() => loadSavedLicense());
   const [licenseInput, setLicenseInput] = useState<string>('');
   const [licenseError, setLicenseError] = useState<string>('');
+  const [licenseDeactivatedNotice, setLicenseDeactivatedNotice] = useState<boolean>(false);
+  const [confirmLicenseAction, setConfirmLicenseAction] = useState<'deactivate' | 'delete' | null>(null);
 
   const [keyName, setKeyName] = useState<string>('G');
   const [scaleId, setScaleId] = useState<string>('');
@@ -1553,7 +1556,17 @@ export default function App() {
     }
     setLicensedCode(activated);
     setLicenseError('');
+    setLicenseDeactivatedNotice(false);
     setLicenseInput('');
+  };
+
+  const handleConfirmDeactivateLicense = () => {
+    deactivateLicense();
+    setConfirmLicenseAction(null);
+    setEditOpen(false);
+    setLicensedCode(null);
+    setLicenseError('');
+    setLicenseDeactivatedNotice(true);
   };
 
   if (!licensedCode) {
@@ -1570,9 +1583,16 @@ export default function App() {
       >
         <div className="w-full max-w-[600px] rounded-3xl bg-card border border-light/15 p-5 sm:p-6 shadow-2xl">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <p className="text-[12px] tracking-[0.22em] text-foreground/60 font-bold">
-              COCESKI-TERCA-MIDI
-            </p>
+            <div className="flex items-center gap-2.5">
+              <img
+                src="./icon.png"
+                alt="COCESKI-TERCA-MIDI"
+                className="w-10 h-10 rounded-xl bg-black object-cover shrink-0 border border-light/15"
+              />
+              <p className="text-[12px] tracking-[0.22em] text-foreground/60 font-bold">
+                COCESKI-TERCA-MIDI
+              </p>
+            </div>
             <div
               role="group"
               aria-label="Language"
@@ -1633,6 +1653,12 @@ export default function App() {
               className="w-full rounded-xl bg-background border border-light/20 px-4 py-3 font-black mono text-[15px] tracking-wider uppercase text-foreground"
             />
 
+            {licenseDeactivatedNotice && (
+              <p className="rounded-xl border border-warning/60 bg-warning/15 px-3.5 py-2.5 text-[14px] font-black text-warning">
+                {licText.deactivatedMsg}
+              </p>
+            )}
+
             {licenseError && (
               <p className="rounded-xl border border-destructive bg-destructive/20 px-3.5 py-2.5 text-[14px] font-black text-destructive-soft">
                 {licenseError}
@@ -1667,9 +1693,16 @@ export default function App() {
 
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-2 pt-3 pb-2 flex-wrap">
-          <p className="text-[12px] tracking-[0.22em] text-foreground/55 font-bold">
-            COCESKI-TERCA-MIDI
-          </p>
+          <div className="flex items-center gap-2.5">
+            <img
+              src="./icon.png"
+              alt="COCESKI-TERCA-MIDI"
+              className="w-10 h-10 rounded-xl bg-black object-cover shrink-0 border border-light/15"
+            />
+            <p className="text-[12px] tracking-[0.22em] text-foreground/55 font-bold">
+              COCESKI-TERCA-MIDI
+            </p>
+          </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3.5 flex-wrap justify-end">
             {/* Language Switcher: MK / SR / EN */}
@@ -2868,6 +2901,47 @@ export default function App() {
                     {LICENSE_WARNINGS.en}
                   </p>
                 </div>
+
+                {!confirmLicenseAction ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmLicenseAction('deactivate')}
+                      className="flex-1 min-w-[170px] rounded-xl bg-secondary hover:bg-accent border border-light/15 px-3.5 py-2.5 text-[13px] font-black text-foreground"
+                    >
+                      {licText.deactivateBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmLicenseAction('delete')}
+                      className="flex-1 min-w-[170px] rounded-xl bg-destructive/80 hover:bg-destructive px-3.5 py-2.5 text-[13px] font-black text-foreground inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Trash2 size={14} /> {licText.deleteBtn}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-3 rounded-xl border border-warning/60 bg-warning/10 p-3">
+                    <p className="text-[14px] font-black text-foreground">
+                      {licText.confirmQuestion}
+                    </p>
+                    <div className="mt-2.5 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={handleConfirmDeactivateLicense}
+                        className="flex-1 rounded-xl bg-destructive hover:bg-destructive-bright py-2.5 text-[13px] font-black text-foreground"
+                      >
+                        {licText.confirmYes}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmLicenseAction(null)}
+                        className="flex-1 rounded-xl bg-secondary hover:bg-accent border border-light/15 py-2.5 text-[13px] font-black text-foreground"
+                      >
+                        {licText.confirmNo}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </section>
 
               <button

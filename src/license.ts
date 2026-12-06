@@ -48,6 +48,12 @@ export const LICENSE_TEXTS: Record<
     activateBtn: string;
     invalidCode: string;
     activeLabel: string;
+    deactivateBtn: string;
+    deleteBtn: string;
+    confirmQuestion: string;
+    confirmYes: string;
+    confirmNo: string;
+    deactivatedMsg: string;
   }
 > = {
   mk: {
@@ -57,6 +63,12 @@ export const LICENSE_TEXTS: Record<
     activateBtn: 'Aktiviraj',
     invalidCode: 'Nevaliden kod',
     activeLabel: 'Aktivna licenca',
+    deactivateBtn: 'Deaktiviraj License',
+    deleteBtn: 'Izbrisi License',
+    confirmQuestion: 'Dali si siguren?',
+    confirmYes: 'Da',
+    confirmNo: 'Ne',
+    deactivatedMsg: 'Licencata e deaktivirana',
   },
   sr: {
     title: 'Aktivacija licence',
@@ -65,6 +77,12 @@ export const LICENSE_TEXTS: Record<
     activateBtn: 'Aktiviraj',
     invalidCode: 'Nevažeći kod',
     activeLabel: 'Aktivna licenca',
+    deactivateBtn: 'Deaktiviraj Licencu',
+    deleteBtn: 'Obriši Licencu',
+    confirmQuestion: 'Da li si siguran?',
+    confirmYes: 'Da',
+    confirmNo: 'Ne',
+    deactivatedMsg: 'Licenca je deaktivirana',
   },
   en: {
     title: 'License Activation',
@@ -73,14 +91,22 @@ export const LICENSE_TEXTS: Record<
     activateBtn: 'Activate',
     invalidCode: 'Invalid code',
     activeLabel: 'Active license',
+    deactivateBtn: 'Deactivate License',
+    deleteBtn: 'Delete License',
+    confirmQuestion: 'Are you sure?',
+    confirmYes: 'Yes',
+    confirmNo: 'No',
+    deactivatedMsg: 'License deactivated',
   },
 };
 
 const LICENSE_STORAGE_KEY = 'coceski-terca-license-v1';
+const TERCA_LICENSE_KEY = 'terca-license';
+const TERCA_DEVICE_ID_KEY = 'terca-deviceId';
 
 export function loadSavedLicense(): string | null {
   try {
-    const saved = localStorage.getItem(LICENSE_STORAGE_KEY);
+    const saved = localStorage.getItem(LICENSE_STORAGE_KEY) || localStorage.getItem(TERCA_LICENSE_KEY);
     if (!saved) return null;
     const normalized = saved.trim().toUpperCase();
     return VALID_LICENSES.includes(normalized) ? normalized : null;
@@ -96,8 +122,19 @@ export function activateLicenseCode(rawInput: string): string | null {
   }
   try {
     localStorage.setItem(LICENSE_STORAGE_KEY, normalized);
+    localStorage.setItem(TERCA_LICENSE_KEY, normalized);
   } catch {
     // ignore storage quota errors
   }
   return normalized;
+}
+
+export function deactivateLicense(): void {
+  try {
+    localStorage.removeItem(LICENSE_STORAGE_KEY);
+    localStorage.removeItem(TERCA_LICENSE_KEY);
+    localStorage.removeItem(TERCA_DEVICE_ID_KEY);
+  } catch {
+    // ignore storage errors
+  }
 }
