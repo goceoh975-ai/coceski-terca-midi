@@ -18,9 +18,16 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { KeyRound } from 'lucide-react';
 import { AndroidExportModal } from './components/AndroidExportModal';
 import { WindowsExportModal } from './components/WindowsExportModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  LICENSE_TEXTS,
+  LICENSE_WARNINGS,
+  activateLicenseCode,
+  loadSavedLicense,
+} from './license';
 import {
   BUILTIN_PRESETS,
   BuiltinPresetOverride,
@@ -144,6 +151,11 @@ const harmonyCc11Value = (pct: number): number => {
 export default function App() {
   const [lang, setLang] = useState<AppLang>(() => loadLang());
   const t = TRANSLATIONS[lang];
+  const licText = LICENSE_TEXTS[lang];
+
+  const [licensedCode, setLicensedCode] = useState<string | null>(() => loadSavedLicense());
+  const [licenseInput, setLicenseInput] = useState<string>('');
+  const [licenseError, setLicenseError] = useState<string>('');
 
   const [keyName, setKeyName] = useState<string>('G');
   const [scaleId, setScaleId] = useState<string>('');
@@ -1478,6 +1490,113 @@ export default function App() {
     return tone;
   };
 
+  const handleActivateLicense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const activated = activateLicenseCode(licenseInput);
+    if (!activated) {
+      setLicenseError(licText.invalidCode);
+      return;
+    }
+    setLicensedCode(activated);
+    setLicenseError('');
+    setLicenseInput('');
+  };
+
+  if (!licensedCode) {
+    return (
+      <div
+        data-safe-area-inset-root="true"
+        style={{
+          boxSizing: 'border-box',
+          paddingTop: 'var(--safe-area-inset-top)',
+          minHeight: '100dvh',
+          background: 'var(--bg)',
+        }}
+        className="flex items-center justify-center px-3 py-6"
+      >
+        <div className="w-full max-w-[600px] rounded-3xl bg-card border border-light/15 p-5 sm:p-6 shadow-2xl">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-[12px] tracking-[0.22em] text-foreground/60 font-bold">
+              COCESKI TERCA MIDI
+            </p>
+            <div
+              role="group"
+              aria-label="Language"
+              className="inline-flex items-center rounded-lg border border-light/15 bg-secondary/70 overflow-hidden"
+            >
+              {(['mk', 'sr', 'en'] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => {
+                    setLang(code);
+                    if (licenseError) {
+                      setLicenseError(LICENSE_TEXTS[code].invalidCode);
+                    }
+                  }}
+                  aria-pressed={lang === code}
+                  className={`px-2.5 py-1 text-[11px] font-black uppercase tracking-wider transition ${
+                    lang === code
+                      ? 'bg-primary text-foreground'
+                      : 'text-foreground/65 hover:text-foreground hover:bg-accent'
+                  }`}
+                >
+                  {code.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <h1 className="mt-4 text-[22px] sm:text-[24px] font-black flex items-center gap-2">
+            <KeyRound size={22} className="text-primary-bright shrink-0" />
+            {licText.title}
+          </h1>
+
+          {/* Big & Red License Warning in 3 languages above License input */}
+          <div className="mt-4 rounded-2xl border-2 border-destructive bg-destructive/20 p-4 space-y-2.5 text-destructive-soft">
+            <p className="text-[15px] sm:text-[17px] font-black leading-snug">
+              {LICENSE_WARNINGS.mk}
+            </p>
+            <p className="text-[14px] sm:text-[15px] font-bold leading-snug border-t border-destructive/30 pt-2">
+              {LICENSE_WARNINGS.sr}
+            </p>
+            <p className="text-[14px] sm:text-[15px] font-bold leading-snug border-t border-destructive/30 pt-2">
+              {LICENSE_WARNINGS.en}
+            </p>
+          </div>
+
+          <form onSubmit={handleActivateLicense} className="mt-4 space-y-3">
+            <input
+              type="text"
+              value={licenseInput}
+              onChange={(e) => {
+                setLicenseInput(e.target.value);
+                if (licenseError) setLicenseError('');
+              }}
+              placeholder={licText.placeholder}
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full rounded-xl bg-background border border-light/20 px-4 py-3 font-black mono text-[15px] tracking-wider uppercase text-foreground"
+            />
+
+            {licenseError && (
+              <p className="rounded-xl border border-destructive bg-destructive/20 px-3.5 py-2.5 text-[14px] font-black text-destructive-soft">
+                {licenseError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-primary hover:bg-primary-bright py-3.5 font-black text-[16px] text-foreground active:scale-[0.98]"
+            >
+              {licText.activateBtn}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       data-safe-area-inset-root="true"
@@ -2676,6 +2795,31 @@ export default function App() {
                       </span>
                     </div>
                   ))}
+                </div>
+              </section>
+
+              {/* License */}
+              <section className="mt-4 rounded-2xl border border-light/10 bg-background p-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="font-black text-[15px] flex items-center gap-2">
+                    <KeyRound size={16} className="text-primary-bright" />
+                    {licText.sectionTitle}
+                  </h3>
+                  <span className="mono text-[12px] font-black text-harmony-soft">
+                    {licText.activeLabel}: {licensedCode}
+                  </span>
+                </div>
+
+                <div className="mt-3 rounded-xl border-2 border-destructive bg-destructive/20 p-3 space-y-2 text-destructive-soft">
+                  <p className="text-[14px] sm:text-[15px] font-black leading-snug">
+                    {LICENSE_WARNINGS.mk}
+                  </p>
+                  <p className="text-[13px] font-bold leading-snug border-t border-destructive/30 pt-1.5">
+                    {LICENSE_WARNINGS.sr}
+                  </p>
+                  <p className="text-[13px] font-bold leading-snug border-t border-destructive/30 pt-1.5">
+                    {LICENSE_WARNINGS.en}
+                  </p>
                 </div>
               </section>
 
