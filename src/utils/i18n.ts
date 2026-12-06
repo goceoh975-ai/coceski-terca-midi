@@ -100,6 +100,11 @@ export interface TranslationDict {
   sameInstrumentToggle: string;
   stateOn: string;
   stateOff: string;
+  maxNotesLabel: string;
+  maxNotesUnlimited: string;
+  notePriorityLabel: string;
+  priorityLast: string;
+  priorityFirst: string;
   midiChannelIn: string;
   harmonyChannelOut: string;
   lockedSameChannel: string;
@@ -231,6 +236,11 @@ export const TRANSLATIONS: Record<AppLang, TranslationDict> = {
     sameInstrumentToggle: 'ISTA BOJA ZA TERCA - ist instrument',
     stateOn: 'VKLUČENO',
     stateOff: 'ISKLUČENO',
+    maxNotesLabel: 'Max noti zaedno',
+    maxNotesUnlimited: 'Unlimited',
+    notePriorityLabel: 'Prioritet',
+    priorityLast: 'Last (posledna)',
+    priorityFirst: 'First (prva)',
     midiChannelIn: 'MIDI Channel (IN)',
     harmonyChannelOut: 'Harmony Channel (OUT)',
     lockedSameChannel: ' — zaklučeno na ist kanal',
@@ -360,6 +370,11 @@ export const TRANSLATIONS: Record<AppLang, TranslationDict> = {
     sameInstrumentToggle: 'ISTA BOJA ZA TERCU - isti instrument',
     stateOn: 'UKLJUČENO',
     stateOff: 'ISKLJUČENO',
+    maxNotesLabel: 'Max nota zajedno',
+    maxNotesUnlimited: 'Unlimited',
+    notePriorityLabel: 'Prioritet',
+    priorityLast: 'Last (poslednja)',
+    priorityFirst: 'First (prva)',
     midiChannelIn: 'MIDI Kanal (IN)',
     harmonyChannelOut: 'Harmony Kanal (OUT)',
     lockedSameChannel: ' — zaključano na isti kanal',
@@ -489,6 +504,11 @@ export const TRANSLATIONS: Record<AppLang, TranslationDict> = {
     sameInstrumentToggle: 'SAME SOUND FOR HARMONY - same instrument',
     stateOn: 'ON',
     stateOff: 'OFF',
+    maxNotesLabel: 'Max Notes Together',
+    maxNotesUnlimited: 'Unlimited',
+    notePriorityLabel: 'Priority',
+    priorityLast: 'Last',
+    priorityFirst: 'First',
     midiChannelIn: 'MIDI Channel (IN)',
     harmonyChannelOut: 'Harmony Channel (OUT)',
     lockedSameChannel: ' — locked to same channel',

@@ -73,7 +73,11 @@ interface ActiveNoteEntry {
   harmChannel: number;
   origChannel: number;
   sentThru: boolean;
+  source: 'midi' | 'screen';
 }
+
+type MaxNotesOption = '1' | '2' | '4' | '6' | '8' | 'unlimited';
+type NotePriorityOption = 'last' | 'first';
 
 interface MidiPortItem {
   id: string;
@@ -146,6 +150,26 @@ export default function App() {
   const [synthOn, setSynthOn] = useState<boolean>(true);
   const [filterMidiChannel, setFilterMidiChannel] = useState<boolean>(true);
   const [midiThru, setMidiThru] = useState<boolean>(true);
+  const [maxNotes, setMaxNotes] = useState<MaxNotesOption>(() => {
+    try {
+      const raw = localStorage.getItem('coceski-terca-max-notes');
+      if (raw === '1' || raw === '2' || raw === '4' || raw === '6' || raw === '8' || raw === 'unlimited') {
+        return raw;
+      }
+    } catch {
+      // ignore
+    }
+    return '4';
+  });
+  const [notePriority, setNotePriority] = useState<NotePriorityOption>(() => {
+    try {
+      const raw = localStorage.getItem('coceski-terca-note-priority');
+      if (raw === 'last' || raw === 'first') return raw;
+    } catch {
+      // ignore
+    }
+    return 'first';
+  });
 
   const [editOpen, setEditOpen] = useState<boolean>(false);
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
@@ -322,12 +346,32 @@ export default function App() {
   const selectedOutputRef = useRef<string>('');
   const filterMidiChannelRef = useRef<boolean>(true);
   const midiThruRef = useRef<boolean>(true);
+  const maxNotesRef = useRef<MaxNotesOption>(maxNotes);
+  const notePriorityRef = useRef<NotePriorityOption>(notePriority);
   const tRef = useRef(t);
 
   useEffect(() => {
     tRef.current = t;
     saveLang(lang);
   }, [lang, t]);
+
+  useEffect(() => {
+    maxNotesRef.current = maxNotes;
+    try {
+      localStorage.setItem('coceski-terca-max-notes', maxNotes);
+    } catch {
+      // ignore
+    }
+  }, [maxNotes]);
+
+  useEffect(() => {
+    notePriorityRef.current = notePriority;
+    try {
+      localStorage.setItem('coceski-terca-note-priority', notePriority);
+    } catch {
+      // ignore
+    }
+  }, [notePriority]);
 
   useEffect(() => {
     filterMidiChannelRef.current = filterMidiChannel;
@@ -538,10 +582,14 @@ export default function App() {
   const releaseNoteVoices = useCallback(
     (midi: number, source: 'midi' | 'screen') => {
       const entry = activeNoteMapRef.current.get(midi);
+      if (!entry && source === 'midi') {
+        return [];
+      }
       const harmonies = entry?.harmonies || [];
       const harmCh = entry?.harmChannel ?? settingsRef.current.harmonyChannel;
       const origCh = entry?.origChannel ?? settingsRef.current.midiChannel;
-      const shouldSendOrigOff = source === 'screen' || Boolean(entry?.sentThru);
+      const effSource = entry?.source ?? source;
+      const shouldSendOrigOff = effSource === 'screen' || Boolean(entry?.sentThru);
 
       activeNoteMapRef.current.delete(midi);
       setHeldNotes(Array.from(activeNoteMapRef.current.keys()));
@@ -634,6 +682,21 @@ export default function App() {
         releaseNoteVoices(midi, source);
       }
 
+      const maxLimit =
+        maxNotesRef.current === 'unlimited' ? null : Number(maxNotesRef.current);
+      if (maxLimit !== null && activeNoteMapRef.current.size >= maxLimit) {
+        if (maxLimit === 1 || notePriorityRef.current === 'last') {
+          while (activeNoteMapRef.current.size >= maxLimit) {
+            const oldestNote = activeNoteMapRef.current.keys().next().value;
+            if (oldestNote === undefined) break;
+            const oldestSource = activeNoteMapRef.current.get(oldestNote)?.source ?? source;
+            releaseNoteVoices(oldestNote, oldestSource);
+          }
+        } else {
+          return;
+        }
+      }
+
       const rawHarmonies = computeHarmony(midi, cfg);
       const sendOrig = source === 'screen' || midiThruRef.current;
       const harmCh = cfg.harmonyChannel;
@@ -646,6 +709,7 @@ export default function App() {
         harmChannel: harmCh,
         origChannel: origCh,
         sentThru: midiThruRef.current,
+        source,
       });
       setHeldNotes(Array.from(activeNoteMapRef.current.keys()));
       setLastPlayed(midi);
@@ -2211,6 +2275,40 @@ export default function App() {
 
               {/* MIDI Kanali & Opcii */}
               <section className="mt-4 rounded-2xl border border-light/10 bg-background p-4">
+                <div className="mb-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="rounded-xl bg-card border border-light/10 p-3 block">
+                    <span className="text-[12px] font-bold text-foreground/60">
+                      {t.maxNotesLabel}
+                    </span>
+                    <select
+                      value={maxNotes}
+                      onChange={(e) => setMaxNotes(e.target.value as MaxNotesOption)}
+                      className="mt-1.5 w-full rounded-lg bg-background border border-light/15 px-3 py-2 font-bold text-[15px]"
+                    >
+                      <option value="1">1 (Mono)</option>
+                      <option value="2">2</option>
+                      <option value="4">4</option>
+                      <option value="6">6</option>
+                      <option value="8">8</option>
+                      <option value="unlimited">{t.maxNotesUnlimited}</option>
+                    </select>
+                  </label>
+
+                  <label className="rounded-xl bg-card border border-light/10 p-3 block">
+                    <span className="text-[12px] font-bold text-foreground/60">
+                      {t.notePriorityLabel}
+                    </span>
+                    <select
+                      value={notePriority}
+                      onChange={(e) => setNotePriority(e.target.value as NotePriorityOption)}
+                      className="mt-1.5 w-full rounded-lg bg-background border border-light/15 px-3 py-2 font-bold text-[15px]"
+                    >
+                      <option value="last">{t.priorityLast}</option>
+                      <option value="first">{t.priorityFirst}</option>
+                    </select>
+                  </label>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setSameInstrument((v) => !v)}
