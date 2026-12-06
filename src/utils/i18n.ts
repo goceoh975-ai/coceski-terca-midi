@@ -42,6 +42,8 @@ export interface TranslationDict {
   tonesUnit: string;
   editIntervalsTitle: string;
   deleteLabel: string;
+  resetLabel: string;
+  restoreBuiltins: string;
   editScaleName: string;
   newScaleName: string;
   scaleNamePlaceholder: string;
@@ -127,6 +129,7 @@ export interface TranslationDict {
   msgScaleUpdated: string;
   msgScaleSaved: string;
   msgScaleDeleted: string;
+  msgPresetReset: string;
   msgSlotSaved: string;
   msgSlotEmpty: string;
   msgSlotDeleted: string;
@@ -178,6 +181,8 @@ export const TRANSLATIONS: Record<AppLang, TranslationDict> = {
     tonesUnit: 'toni',
     editIntervalsTitle: 'Uredi intervali',
     deleteLabel: 'Izbriši',
+    resetLabel: 'Reset',
+    restoreBuiltins: 'Vrati osnovni skali',
     editScaleName: 'Uredi ime na skalata',
     newScaleName: 'Ime na tvojata skala',
     scaleNamePlaceholder: 'Primer: Moja Makedonska',
@@ -263,6 +268,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationDict> = {
     msgScaleUpdated: 'Izmenite se začuvani',
     msgScaleSaved: 'Skalata e začuvana i izbrana',
     msgScaleDeleted: 'Skalata e izbrišana.',
+    msgPresetReset: 'Skalata e vratena na originalot.',
     msgSlotSaved: 'Začuvano vo',
     msgSlotEmpty: 'Slotot e prazen — drži 1 sekunda za da začuvaš.',
     msgSlotDeleted: 'Slot izbrišan.',
@@ -312,6 +318,8 @@ export const TRANSLATIONS: Record<AppLang, TranslationDict> = {
     tonesUnit: 'tonova',
     editIntervalsTitle: 'Uredi intervale',
     deleteLabel: 'Obriši',
+    resetLabel: 'Reset',
+    restoreBuiltins: 'Vrati osnovne skale',
     editScaleName: 'Uredi naziv skale',
     newScaleName: 'Naziv tvoje skale',
     scaleNamePlaceholder: 'Primer: Moja Narodna',
@@ -397,6 +405,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationDict> = {
     msgScaleUpdated: 'Izmene su sačuvane',
     msgScaleSaved: 'Skala je sačuvana i izabrana',
     msgScaleDeleted: 'Skala je obrisana.',
+    msgPresetReset: 'Skala je vraćena na original.',
     msgSlotSaved: 'Sačuvano u',
     msgSlotEmpty: 'Slot je prazan — drži 1 sekundu da sačuvaš.',
     msgSlotDeleted: 'Slot obrisan.',
@@ -446,6 +455,8 @@ export const TRANSLATIONS: Record<AppLang, TranslationDict> = {
     tonesUnit: 'notes',
     editIntervalsTitle: 'Edit intervals',
     deleteLabel: 'Delete',
+    resetLabel: 'Reset',
+    restoreBuiltins: 'Restore defaults',
     editScaleName: 'Edit scale name',
     newScaleName: 'Your scale name',
     scaleNamePlaceholder: 'Example: Balkan Lead',
@@ -531,6 +542,7 @@ export const TRANSLATIONS: Record<AppLang, TranslationDict> = {
     msgScaleUpdated: 'Changes saved',
     msgScaleSaved: 'Scale saved and selected',
     msgScaleDeleted: 'Scale deleted.',
+    msgPresetReset: 'Preset restored to original values.',
     msgSlotSaved: 'Saved to',
     msgSlotEmpty: 'Slot is empty — hold 1 second to save.',
     msgSlotDeleted: 'Slot deleted.',

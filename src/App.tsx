@@ -21,6 +21,16 @@ import {
 import { AndroidExportModal } from './components/AndroidExportModal';
 import { WindowsExportModal } from './components/WindowsExportModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import {
+  BUILTIN_PRESETS,
+  BuiltinPresetOverride,
+  builtinPresetToScaleDef,
+  loadBuiltinOverrides,
+  loadHiddenBuiltins,
+  presetToIntervalArray,
+  saveBuiltinOverrides,
+  saveHiddenBuiltins,
+} from './presets';
 import { AppLang, TRANSLATIONS, loadLang, saveLang } from './utils/i18n';
 import {
   BLACK_KEYS,
@@ -152,14 +162,14 @@ export default function App() {
   const [midiThru, setMidiThru] = useState<boolean>(true);
   const [maxNotes, setMaxNotes] = useState<MaxNotesOption>(() => {
     try {
-      const raw = localStorage.getItem('coceski-terca-max-notes');
+      const raw = localStorage.getItem('coceski-terca-max-notes-v2');
       if (raw === '1' || raw === '2' || raw === '4' || raw === '6' || raw === '8' || raw === 'unlimited') {
         return raw;
       }
     } catch {
       // ignore
     }
-    return '4';
+    return '1';
   });
   const [notePriority, setNotePriority] = useState<NotePriorityOption>(() => {
     try {
@@ -180,6 +190,10 @@ export default function App() {
   const [page, setPage] = useState<number>(1);
   const [editPage, setEditPage] = useState<number>(1);
 
+  const [builtinOverrides, setBuiltinOverrides] = useState<Record<string, BuiltinPresetOverride>>(
+    () => loadBuiltinOverrides()
+  );
+  const [hiddenBuiltins, setHiddenBuiltins] = useState<string[]>(() => loadHiddenBuiltins());
   const [customScales, setCustomScales] = useState<ScaleDef[]>([]);
   const [savedSlots, setSavedSlots] = useState<Record<number, SavedSlot>>({});
 
@@ -208,7 +222,18 @@ export default function App() {
 
   const { isInstallable, isInstalled, install } = usePWAInstall();
 
-  const savedAllScales = useMemo(() => [...DEFAULT_SCALES, ...customScales], [customScales]);
+  const builtinScales = useMemo<ScaleDef[]>(
+    () =>
+      BUILTIN_PRESETS.filter((p) => !hiddenBuiltins.includes(p.id)).map((preset) =>
+        builtinPresetToScaleDef(preset, builtinOverrides[preset.id], t.correctionLabel)
+      ),
+    [hiddenBuiltins, builtinOverrides, t.correctionLabel]
+  );
+
+  const savedAllScales = useMemo(
+    () => [...DEFAULT_SCALES, ...builtinScales, ...customScales],
+    [builtinScales, customScales]
+  );
 
   const draftPreviewScale = useMemo<ScaleDef>(
     () => ({
@@ -358,7 +383,7 @@ export default function App() {
   useEffect(() => {
     maxNotesRef.current = maxNotes;
     try {
-      localStorage.setItem('coceski-terca-max-notes', maxNotes);
+      localStorage.setItem('coceski-terca-max-notes-v2', maxNotes);
     } catch {
       // ignore
     }
@@ -1106,7 +1131,11 @@ export default function App() {
     setSavedSlots(loadSavedSlots());
     const loadedScales = loadCustomScales();
     setCustomScales(loadedScales);
-    if (loadedScales.length > 0) {
+    const initialHidden = loadHiddenBuiltins();
+    const firstBuiltin = BUILTIN_PRESETS.find((p) => !initialHidden.includes(p.id));
+    if (firstBuiltin) {
+      setScaleId(firstBuiltin.id);
+    } else if (loadedScales.length > 0) {
       setScaleId(loadedScales[0].id);
     }
   }, []);
@@ -1289,6 +1318,22 @@ export default function App() {
     const pattern = derivePatternFromIntervals(cleanIntervals);
 
     if (editingScaleRecordId) {
+      const builtinTarget = BUILTIN_PRESETS.find((p) => p.id === editingScaleRecordId);
+      if (builtinTarget) {
+        const nextOverrides = {
+          ...builtinOverrides,
+          [builtinTarget.id]: { label: trimmed, intervals: cleanIntervals },
+        };
+        saveBuiltinOverrides(nextOverrides);
+        setBuiltinOverrides(nextOverrides);
+        setScaleId(builtinTarget.id);
+        setEditingScaleRecordId(null);
+        setScaleCreatorOpen(false);
+        if (intervalId === 'terca-dolna') setIntervalId('terca-gorna');
+        setStatusMsg(`${t.msgScaleUpdated}: „${trimmed}“`);
+        return;
+      }
+
       let updatedId = scaleId;
       const next = customScales.map((s) => {
         if (s.recordId !== editingScaleRecordId) return s;
@@ -1334,8 +1379,66 @@ export default function App() {
     setStatusMsg(`${t.msgScaleSaved}: „${trimmed}“`);
   };
 
+  const handleResetBuiltinPreset = (presetId: string) => {
+    const preset = BUILTIN_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    const nextOverrides = { ...builtinOverrides };
+    delete nextOverrides[presetId];
+    saveBuiltinOverrides(nextOverrides);
+    setBuiltinOverrides(nextOverrides);
+
+    if (hiddenBuiltins.includes(presetId)) {
+      const nextHidden = hiddenBuiltins.filter((id) => id !== presetId);
+      saveHiddenBuiltins(nextHidden);
+      setHiddenBuiltins(nextHidden);
+    }
+
+    if (editingScaleRecordId === presetId) {
+      setNewScaleName(preset.name);
+      setNewScaleIntervals(presetToIntervalArray(preset.intervals));
+    }
+    setScaleId(presetId);
+    setStatusMsg(`${t.msgPresetReset}: „${preset.name}“`);
+  };
+
+  const handleRestoreAllBuiltins = () => {
+    saveHiddenBuiltins([]);
+    setHiddenBuiltins([]);
+    if (!scaleId && BUILTIN_PRESETS.length > 0) {
+      setScaleId(BUILTIN_PRESETS[0].id);
+    }
+    setStatusMsg(t.msgPresetReset);
+  };
+
   const handleDeleteCustomScale = (recordId?: string) => {
     if (!recordId) return;
+    const isBuiltin = BUILTIN_PRESETS.some((p) => p.id === recordId);
+    if (isBuiltin) {
+      const nextHidden = hiddenBuiltins.includes(recordId)
+        ? hiddenBuiltins
+        : [...hiddenBuiltins, recordId];
+      saveHiddenBuiltins(nextHidden);
+      setHiddenBuiltins(nextHidden);
+
+      if (builtinOverrides[recordId]) {
+        const nextOverrides = { ...builtinOverrides };
+        delete nextOverrides[recordId];
+        saveBuiltinOverrides(nextOverrides);
+        setBuiltinOverrides(nextOverrides);
+      }
+
+      if (editingScaleRecordId === recordId) {
+        setEditingScaleRecordId(null);
+        setScaleCreatorOpen(false);
+      }
+      if (scaleId === recordId) {
+        const remainingBuiltin = BUILTIN_PRESETS.find((p) => !nextHidden.includes(p.id));
+        setScaleId(remainingBuiltin?.id ?? customScales[0]?.id ?? '');
+      }
+      setStatusMsg(t.msgScaleDeleted);
+      return;
+    }
+
     const removed = customScales.find((s) => s.recordId === recordId);
     const next = customScales.filter((s) => s.recordId !== recordId);
     saveCustomScales(next);
@@ -1345,7 +1448,7 @@ export default function App() {
       setScaleCreatorOpen(false);
     }
     if (removed?.id === scaleId) {
-      setScaleId(next[0]?.id ?? '');
+      setScaleId(builtinScales[0]?.id ?? next[0]?.id ?? '');
     }
     setStatusMsg(t.msgScaleDeleted);
   };
@@ -1513,14 +1616,25 @@ export default function App() {
               </span>
             </h2>
 
-            <button
-              type="button"
-              onClick={openNewScaleCreator}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary hover:bg-primary-bright px-3.5 py-2 text-[13px] font-black text-foreground"
-            >
-              <Plus size={15} />{' '}
-              {scaleCreatorOpen && !editingScaleRecordId ? t.closeCreator : t.createScale}
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {hiddenBuiltins.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleRestoreAllBuiltins}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-secondary hover:bg-accent border border-light/15 px-3 py-2 text-[12px] font-black text-foreground/85"
+                >
+                  <RotateCcw size={14} /> {t.restoreBuiltins}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openNewScaleCreator}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary hover:bg-primary-bright px-3.5 py-2 text-[13px] font-black text-foreground"
+              >
+                <Plus size={15} />{' '}
+                {scaleCreatorOpen && !editingScaleRecordId ? t.closeCreator : t.createScale}
+              </button>
+            </div>
           </div>
 
           {/* Prostor za poveke kopcinja od skali po tvoj izbor */}
@@ -1541,10 +1655,12 @@ export default function App() {
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
                 {allScales.map((s) => {
                   const active = scaleId === s.id && !(scaleCreatorOpen && livePreviewCustom);
                   const editingThis = scaleCreatorOpen && editingScaleRecordId === s.recordId;
+                  const isBuiltin = BUILTIN_PRESETS.some((p) => p.id === s.id);
+                  const isBuiltinEdited = isBuiltin && Boolean(builtinOverrides[s.id]);
                   return (
                     <div
                       key={s.id}
@@ -1577,7 +1693,18 @@ export default function App() {
                       </button>
 
                       {s.custom && (
-                        <div className="flex items-center gap-0.5 mr-1.5">
+                        <div className="flex items-center gap-0.5 mr-1.5 shrink-0">
+                          {isBuiltinEdited && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetBuiltinPreset(s.id)}
+                              aria-label={`${t.resetLabel} ${s.label}`}
+                              title={t.resetLabel}
+                              className="rounded-lg px-1.5 py-1 text-[11px] font-black text-foreground/85 hover:bg-accent inline-flex items-center gap-0.5"
+                            >
+                              <RotateCcw size={13} /> {t.resetLabel}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEditCustomScale(s)}
@@ -1630,6 +1757,16 @@ export default function App() {
                 </label>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {editingScaleRecordId &&
+                    BUILTIN_PRESETS.some((p) => p.id === editingScaleRecordId) && (
+                      <button
+                        type="button"
+                        onClick={() => handleResetBuiltinPreset(editingScaleRecordId)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-secondary hover:bg-accent border border-light/15 px-3.5 py-2.5 text-[13px] font-black text-foreground"
+                      >
+                        <RotateCcw size={15} /> {t.resetLabel}
+                      </button>
+                    )}
                   <button
                     type="button"
                     onClick={handleSaveCustomScale}
