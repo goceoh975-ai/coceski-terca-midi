@@ -304,7 +304,7 @@ public class MainActivity extends AppCompatActivity {
             }
 
             if (enqueued && midiDrainScheduled.compareAndSet(false, true)) {
-                mainHandler.post(this::drainIncomingMidiQueue);
+                mainHandler.post(MainActivity.this::drainIncomingMidiQueue);
             }
         }
     };

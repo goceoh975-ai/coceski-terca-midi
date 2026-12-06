@@ -114,15 +114,21 @@ jobs:
           if [ -f "public/pwa-512x512.png" ]; then cp public/pwa-512x512.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png; fi
           if [ -f "public/pwa-192x192.png" ]; then cp public/pwa-192x192.png android/app/src/main/res/mipmap-xhdpi/ic_launcher.png; fi
 
-      - name: Build Android .APK
+      - name: Verify Kotlin dependencies & Build Android .APK
         shell: bash
         run: |
+          set -o pipefail
           cd android
+          GRADLE_CMD="gradle"
           if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon --stacktrace
-          else
-            gradle assembleDebug --no-daemon --stacktrace
+            GRADLE_CMD="./gradlew"
+          fi
+          "$GRADLE_CMD" :app:dependencies --configuration debugRuntimeClasspath --no-daemon --console=plain | grep -iE "kotlin|stdlib" || true
+          if ! "$GRADLE_CMD" assembleDebug --no-daemon --console=plain 2>&1 | tee /tmp/android-gradle.log; then
+            echo "=== GRADLE FAILURE SUMMARY ==="
+            grep -nE "FAILURE:|Execution failed for task|Duplicate class|error:|Caused by:" /tmp/android-gradle.log | head -n 40 || true
+            exit 1
           fi
 
       - name: Upload Android .APK
