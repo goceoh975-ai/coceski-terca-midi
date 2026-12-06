@@ -83,87 +83,75 @@ public class MainActivity extends AppCompatActivity {
     private final MidiReceiver midiReceiver = new MidiReceiver() {
         private int runningStatus = 0;
         private boolean inSysEx = false;
+        private int pendingDataCount = 0;
+        private int pendingD1 = 0;
 
         @Override
         public void onSend(byte[] msg, int offset, int count, long timestamp) {
-            int i = 0;
             boolean enqueued = false;
 
-            while (i < count) {
+            for (int i = 0; i < count; i++) {
                 int b = msg[offset + i] & 0xFF;
 
-                // System Real-Time (Clock 0xF8, Active Sensing 0xFE, etc.): ignore without breaking running status
+                // System Real-Time (MIDI Clock 0xF8, Active Sensing 0xFE, etc.):
+                // Ignore cleanly at any point without disturbing runningStatus or pendingDataCount
                 if (b >= 0xF8) {
-                    i++;
                     continue;
                 }
 
-                // SysEx handling (0xF0 ... 0xF7): discard
+                // SysEx start/end and System Common reset runningStatus
                 if (b == 0xF0) {
                     inSysEx = true;
                     runningStatus = 0;
-                    i++;
+                    pendingDataCount = 0;
                     continue;
                 }
                 if (b == 0xF7) {
                     inSysEx = false;
                     runningStatus = 0;
-                    i++;
+                    pendingDataCount = 0;
                     continue;
                 }
                 if (b >= 0xF1 && b <= 0xF6) {
                     inSysEx = false;
                     runningStatus = 0;
-                    if (b == 0xF1 || b == 0xF3) {
-                        i += 2;
-                    } else if (b == 0xF2) {
-                        i += 3;
-                    } else {
-                        i++;
-                    }
-                    continue;
-                }
-                if (inSysEx) {
-                    i++;
+                    pendingDataCount = 0;
                     continue;
                 }
 
+                // Channel Voice Status byte (0x80..0xEF)
                 if ((b & 0x80) != 0) {
+                    inSysEx = false;
                     runningStatus = b;
-                    i++;
+                    pendingDataCount = 0;
+                    continue;
                 }
 
-                if (runningStatus < 0x80 || runningStatus >= 0xF0) {
-                    i++;
+                if (inSysEx || runningStatus < 0x80 || runningStatus >= 0xF0) {
                     continue;
                 }
 
                 int cmd = runningStatus & 0xF0;
-                int dataNeeded = (cmd == 0xC0 || cmd == 0xD0) ? 1 : 2;
-                if (i + dataNeeded > count) {
-                    break;
-                }
-
-                int d1 = msg[offset + i] & 0xFF;
-                if ((d1 & 0x80) != 0) {
-                    // Unexpected status byte in data slot; re-sync on next iteration
+                // 1-data-byte messages (Program Change 0xC0, Channel Aftertouch 0xD0): ignore
+                if (cmd == 0xC0 || cmd == 0xD0) {
+                    pendingDataCount = 0;
                     continue;
                 }
-                int d2 = 0;
-                if (dataNeeded == 2) {
-                    d2 = msg[offset + i + 1] & 0xFF;
-                    if ((d2 & 0x80) != 0) {
-                        i++;
-                        continue;
-                    }
-                }
-                i += dataNeeded;
 
-                // Strictly keep ONLY Note ON (0x90), Note OFF (0x80), and CC 64 Sustain (0xB0, d1=64)
-                boolean keep = (cmd == 0x90) || (cmd == 0x80) || (cmd == 0xB0 && d1 == 64);
-                if (keep) {
-                    incomingMidiQueue.offer(new int[]{runningStatus, d1, d2});
-                    enqueued = true;
+                // 2-data-byte messages (Note OFF 0x80, Note ON 0x90, Poly Aftertouch 0xA0, CC 0xB0, Pitch Bend 0xE0)
+                if (pendingDataCount == 0) {
+                    pendingD1 = b;
+                    pendingDataCount = 1;
+                } else {
+                    int d1 = pendingD1;
+                    int d2 = b;
+                    pendingDataCount = 0;
+
+                    // Keep ONLY Note ON (0x90), Note OFF (0x80), and CC 64 Sustain (0xB0, d1=64)
+                    if (cmd == 0x90 || cmd == 0x80 || (cmd == 0xB0 && d1 == 64)) {
+                        incomingMidiQueue.offer(new int[]{runningStatus, d1, d2});
+                        enqueued = true;
+                    }
                 }
             }
 

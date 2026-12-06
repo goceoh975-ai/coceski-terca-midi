@@ -544,7 +544,7 @@ export default function App() {
       const shouldSendOrigOff = source === 'screen' || Boolean(entry?.sentThru);
 
       activeNoteMapRef.current.delete(midi);
-      setHeldNotes((prev) => prev.filter((n) => n !== midi));
+      setHeldNotes(Array.from(activeNoteMapRef.current.keys()));
 
       if (shouldSendOrigOff) {
         const stillUsedByHarmOnSameCh =
@@ -562,9 +562,11 @@ export default function App() {
           harmonyRefCountRef.current.delete(refKey);
           harmonyOnAtRef.current.delete(refKey);
           stoppedHarmonies.push(h);
-          const stillHeldAsOrigOnSameCh =
-            harmCh === settingsRef.current.midiChannel && activeNoteMapRef.current.has(h);
-          if (!stillHeldAsOrigOnSameCh) {
+          const origEntryForH = activeNoteMapRef.current.get(h);
+          const stillHeldViaThruOnSameCh = Boolean(
+            origEntryForH && origEntryForH.sentThru && origEntryForH.origChannel === harmCh
+          );
+          if (!stillHeldViaThruOnSameCh) {
             sendRawMidi([128 + harmCh, h, 0]);
           }
           synthNoteOff(h, true);
@@ -582,31 +584,45 @@ export default function App() {
   );
 
   const releaseHeldHarmoniesOnSustainUp = useCallback(() => {
-    if (harmonyRefCountRef.current.size === 0 && harmonyOnAtRef.current.size === 0) return;
+    const toStop = new Map<string, { harmCh: number; h: number }>();
 
-    const entries = Array.from(harmonyRefCountRef.current.keys());
-    harmonyOnAtRef.current.forEach((_, refKey) => {
-      if (!harmonyRefCountRef.current.has(refKey)) entries.push(refKey);
+    activeNoteMapRef.current.forEach((entry) => {
+      entry.harmonies.forEach((h) => {
+        toStop.set(`${entry.harmChannel}:${h}`, { harmCh: entry.harmChannel, h });
+      });
     });
 
-    entries.forEach((refKey) => {
+    harmonyRefCountRef.current.forEach((_, refKey) => {
       const [chStr, noteStr] = refKey.split(':');
       const harmCh = Number(chStr);
       const h = Number(noteStr);
       if (Number.isFinite(harmCh) && Number.isFinite(h)) {
-        sendRawMidi([128 + harmCh, h, 0]);
-        synthNoteOff(h, true);
+        toStop.set(refKey, { harmCh, h });
       }
-      harmonyRefCountRef.current.delete(refKey);
-      harmonyOnAtRef.current.delete(refKey);
     });
 
-    activeNoteMapRef.current.forEach((entry) => {
-      entry.harmonies = [];
+    harmonyOnAtRef.current.forEach((_, refKey) => {
+      const [chStr, noteStr] = refKey.split(':');
+      const harmCh = Number(chStr);
+      const h = Number(noteStr);
+      if (Number.isFinite(harmCh) && Number.isFinite(h)) {
+        toStop.set(refKey, { harmCh, h });
+      }
     });
 
+    if (toStop.size === 0 && activeNoteMapRef.current.size === 0) return;
+
+    toStop.forEach(({ harmCh, h }) => {
+      sendRawMidi([128 + harmCh, h, 0]);
+      synthNoteOff(h, true);
+    });
+
+    harmonyRefCountRef.current.clear();
+    harmonyOnAtRef.current.clear();
+    activeNoteMapRef.current.clear();
+    setHeldNotes([]);
     syncActiveHarmonyDisplay();
-    appendLog('CC 64 = 0 → All held tercia notes OFF', 'sys');
+    appendLog('CC 64 = 0 → All tercia notes OFF & map cleared', 'sys');
   }, [appendLog, sendRawMidi, syncActiveHarmonyDisplay, synthNoteOff]);
 
   const handleNoteOn = useCallback(
@@ -618,33 +634,32 @@ export default function App() {
         releaseNoteVoices(midi, source);
       }
 
-      const harmonies = computeHarmony(midi, cfg);
+      const rawHarmonies = computeHarmony(midi, cfg);
       const sendOrig = source === 'screen' || midiThruRef.current;
       const harmCh = cfg.harmonyChannel;
       const origCh = cfg.midiChannel;
+      const harmVel = computeHarmonyVelocity(velocity, cfg.harmonyPct, cfg.sameVel);
+      const playedHarmonies = harmVel > 0 ? rawHarmonies : [];
 
       activeNoteMapRef.current.set(midi, {
-        harmonies,
+        harmonies: playedHarmonies,
         harmChannel: harmCh,
         origChannel: origCh,
         sentThru: midiThruRef.current,
       });
-      setHeldNotes((prev) => (prev.includes(midi) ? prev : [...prev, midi]));
+      setHeldNotes(Array.from(activeNoteMapRef.current.keys()));
       setLastPlayed(midi);
-      setLastHarm(harmonies[0] ?? null);
+      setLastHarm(playedHarmonies[0] ?? null);
 
       if (sendOrig) {
         sendRawMidi([144 + origCh, midi, velocity]);
       }
 
-      const harmVel = computeHarmonyVelocity(velocity, cfg.harmonyPct, cfg.sameVel);
-
-      if (harmCh !== origCh && harmonies.length > 0 && !cfg.sameVel) {
+      if (harmCh !== origCh && playedHarmonies.length > 0 && !cfg.sameVel) {
         sendRawMidi([0xb0 | harmCh, 11, harmonyCc11Value(cfg.harmonyPct)]);
       }
 
-      harmonies.forEach((h) => {
-        if (harmVel <= 0) return;
+      playedHarmonies.forEach((h) => {
         const refKey = `${harmCh}:${h}`;
         const prevCount = harmonyRefCountRef.current.get(refKey) ?? 0;
         harmonyRefCountRef.current.set(refKey, prevCount + 1);
@@ -656,24 +671,22 @@ export default function App() {
 
       if (cfg.synthOn) {
         synthNoteOn(midi, velocity, false);
-        if (harmVel > 0) {
-          harmonies.forEach((h) => {
-            synthNoteOn(h, velocity, true);
-          });
-        }
+        playedHarmonies.forEach((h) => {
+          synthNoteOn(h, velocity, true);
+        });
       }
 
       const elapsed = Math.round(performance.now() - start);
       setLatencyMs(elapsed);
       appendLog(
         `NOTE ON ${formatMidiNote(midi)} (${midi}) → ${
-          harmonies.map((h) => formatMidiNote(h)).join(', ') || '—'
+          playedHarmonies.map((h) => formatMidiNote(h)).join(', ') || '—'
         }`,
         'in'
       );
-      if (harmonies.length > 0) {
+      if (playedHarmonies.length > 0) {
         appendLog(
-          `OUT CH${harmCh + 1}: ${harmonies
+          `OUT CH${harmCh + 1}: ${playedHarmonies
             .map((h) => formatMidiNote(h))
             .join(', ')} • ${elapsed} ms`,
           'out'

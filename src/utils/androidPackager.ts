@@ -231,75 +231,61 @@ public class MainActivity extends AppCompatActivity {
     private final MidiReceiver midiReceiver = new MidiReceiver() {
         private int runningStatus = 0;
         private boolean inSysEx = false;
+        private int pendingDataCount = 0;
+        private int pendingD1 = 0;
 
         @Override
         public void onSend(byte[] msg, int offset, int count, long timestamp) {
-            int i = 0;
             boolean enqueued = false;
 
-            while (i < count) {
+            for (int i = 0; i < count; i++) {
                 int b = msg[offset + i] & 0xFF;
                 if (b >= 0xF8) {
-                    i++;
                     continue;
                 }
                 if (b == 0xF0) {
                     inSysEx = true;
                     runningStatus = 0;
-                    i++;
+                    pendingDataCount = 0;
                     continue;
                 }
                 if (b == 0xF7) {
                     inSysEx = false;
                     runningStatus = 0;
-                    i++;
+                    pendingDataCount = 0;
                     continue;
                 }
                 if (b >= 0xF1 && b <= 0xF6) {
                     inSysEx = false;
                     runningStatus = 0;
-                    if (b == 0xF1 || b == 0xF3) {
-                        i += 2;
-                    } else if (b == 0xF2) {
-                        i += 3;
-                    } else {
-                        i++;
-                    }
-                    continue;
-                }
-                if (inSysEx) {
-                    i++;
+                    pendingDataCount = 0;
                     continue;
                 }
                 if ((b & 0x80) != 0) {
+                    inSysEx = false;
                     runningStatus = b;
-                    i++;
+                    pendingDataCount = 0;
+                    continue;
                 }
-                if (runningStatus < 0x80 || runningStatus >= 0xF0) {
-                    i++;
+                if (inSysEx || runningStatus < 0x80 || runningStatus >= 0xF0) {
                     continue;
                 }
                 int cmd = runningStatus & 0xF0;
-                int dataNeeded = (cmd == 0xC0 || cmd == 0xD0) ? 1 : 2;
-                if (i + dataNeeded > count) {
-                    break;
-                }
-                int d1 = msg[offset + i] & 0xFF;
-                if ((d1 & 0x80) != 0) {
+                if (cmd == 0xC0 || cmd == 0xD0) {
+                    pendingDataCount = 0;
                     continue;
                 }
-                int d2 = 0;
-                if (dataNeeded == 2) {
-                    d2 = msg[offset + i + 1] & 0xFF;
-                    if ((d2 & 0x80) != 0) {
-                        i++;
-                        continue;
+                if (pendingDataCount == 0) {
+                    pendingD1 = b;
+                    pendingDataCount = 1;
+                } else {
+                    int d1 = pendingD1;
+                    int d2 = b;
+                    pendingDataCount = 0;
+                    if (cmd == 0x90 || cmd == 0x80 || (cmd == 0xB0 && d1 == 64)) {
+                        incomingMidiQueue.offer(new int[]{runningStatus, d1, d2});
+                        enqueued = true;
                     }
-                }
-                i += dataNeeded;
-                if ((cmd == 0x90) || (cmd == 0x80) || (cmd == 0xB0 && d1 == 64)) {
-                    incomingMidiQueue.offer(new int[]{runningStatus, d1, d2});
-                    enqueued = true;
                 }
             }
 
